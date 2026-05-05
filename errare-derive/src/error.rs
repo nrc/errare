@@ -534,6 +534,40 @@ fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
                 })
             })
             .collect(),
-        Data::Struct(_) | Data::Union(_) => todo!("subsets for structs"),
+        Data::Struct(data) => targets
+            .iter()
+            .map(|target| {
+                let field_exprs: Vec<TokenStream2> = match &data.fields {
+                    Fields::Named(named) => named
+                        .named
+                        .iter()
+                        .map(|f| {
+                            let fname = f.ident.as_ref().unwrap();
+                            quote! { value.#fname }
+                        })
+                        .collect(),
+                    Fields::Unnamed(unnamed) => (0..unnamed.unnamed.len())
+                        .map(|i| {
+                            let idx = syn::Index::from(i);
+                            quote! { value.#idx }
+                        })
+                        .collect(),
+                    Fields::Unit => vec![],
+                };
+                let body = if field_exprs.is_empty() {
+                    quote! { Self::#name }
+                } else {
+                    quote! { Self::#name(#(#field_exprs),*) }
+                };
+                Ok(quote! {
+                    impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
+                        fn from(value: #name #ty_generics) -> Self {
+                            #body
+                        }
+                    }
+                })
+            })
+            .collect(),
+        Data::Union(_) => unreachable!("subsets cannot be derived for unions"),
     }
 }

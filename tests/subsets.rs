@@ -38,6 +38,50 @@ fn subset_unit_variant() {
 }
 
 #[derive(Debug, Error)]
+#[subsets(Container)]
+pub struct NamedStruct {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[subsets(Container)]
+pub struct TupleStruct(pub String, pub u32);
+
+#[derive(Debug, Error)]
+#[subsets(Container)]
+pub struct UnitStruct;
+
+#[derive(Debug, Error)]
+pub enum Container {
+    NamedStruct(String, u32),
+    TupleStruct(String, u32),
+    UnitStruct,
+    Other,
+}
+
+#[test]
+fn subset_named_struct() {
+    let s = NamedStruct::new("oops", 42u32);
+    let c: Container = s.into();
+    assert!(matches!(c, Container::NamedStruct(_, 42)));
+}
+
+#[test]
+fn subset_tuple_struct() {
+    let s = TupleStruct::new("oops", 42u32);
+    let c: Container = s.into();
+    assert!(matches!(c, Container::TupleStruct(_, 42)));
+}
+
+#[test]
+fn subset_unit_struct() {
+    let s = UnitStruct::new();
+    let c: Container = s.into();
+    assert!(matches!(c, Container::UnitStruct));
+}
+
+#[derive(Debug, Error)]
 #[subsets(TargetA, TargetB)]
 pub enum MultiSubset {
     Foo(u32),

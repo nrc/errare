@@ -20,6 +20,7 @@ pub enum FooError {
 - `display` attributes and `derive(Display)`: for deriving `Display`.
 - Generates constructor functions (opt-out with `#[noctor]`).
 - Generate `From` impls using `#[from]`.
+- 'Subtyping' of enums following a `#[subsets(...)]` attribute
 
 ## Guidelines for error design
 
@@ -30,9 +31,7 @@ For more general advice on error handling see TODO.
 
 ## Features TODO
 
-- refinement 'subtyping' - how to declare? Generate From impls.
-  - handle From for foreign error types
-  - sharing declarations for sub-setting or overlapping types
+- share decls of variants for enum subsetting
 - tracing integration - in ctor and from impls
   - opt-out by making error recoverable? Can we then store the info for logging somewhere?
   - pluggable logging integration

@@ -171,11 +171,27 @@ mod error;
 /// // generates: impl From<Partial> for Full
 /// ```
 ///
-/// Each variant of `Self` is mapped to the identically-named variant in the
-/// target type, forwarding all fields by position or name. The target type
-/// must contain every variant of `Self`; a mismatch is a compile error.
+/// For **enums**, each variant of `Self` is mapped to the identically-named
+/// variant in the target, forwarding all fields by position or name.
 ///
-/// Multiple targets can be listed: `#[subsets(A, B, C)]`.
+/// For **structs**, the struct's fields are forwarded positionally to a tuple
+/// variant in the target whose name matches the struct:
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[subsets(Full)]
+/// struct Io(std::io::Error);
+///
+/// #[derive(Error)]
+/// enum Full {
+///     Io(std::io::Error),
+///     Other,
+/// }
+/// // generates: impl From<Io> for Full { fn from(value: Io) -> Self { Self::Io(value.0) } }
+/// ```
+///
+/// The target type must contain every variant required; a mismatch is a
+/// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
 #[proc_macro_derive(Error, attributes(display, noctor, from, subsets))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
