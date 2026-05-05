@@ -30,7 +30,6 @@ For more general advice on error handling see TODO.
 
 ## Features TODO
 
-- derive(errare::Display) for non-error types (should integrate nicely with Error display strings)
 - constructors
 - refinement 'subtyping' - how to declare? Generate From impls.
   - handle From for foreign error types

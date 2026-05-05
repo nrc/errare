@@ -1,4 +1,4 @@
-use errare::Error;
+use errare::{Display, Error};
 
 #[derive(Debug, Error)]
 #[display("Unit")]
@@ -162,4 +162,44 @@ fn source_is_none_by_default() {
     use core::error::Error;
     assert!(UnitError.source().is_none());
     assert!(EnumError::Foo.source().is_none());
+}
+
+// derive(Display) — no Error impl
+
+#[derive(Debug, Display)]
+#[display("display only")]
+pub struct DisplayOnlyStruct;
+
+#[derive(Debug, Display)]
+#[display("{0}")]
+pub struct DisplayOnlyTuple(pub i32);
+
+#[derive(Debug, Display)]
+pub enum DisplayOnlyEnum {
+    #[display("alpha")]
+    Alpha,
+    #[display("beta: {msg}")]
+    Beta { msg: String },
+    #[display("gamma: {0}")]
+    Gamma(u32),
+}
+
+#[test]
+fn display_only_unit_struct() {
+    assert_eq!(DisplayOnlyStruct.to_string(), "display only");
+}
+
+#[test]
+fn display_only_tuple_struct() {
+    assert_eq!(DisplayOnlyTuple(42).to_string(), "42");
+}
+
+#[test]
+fn display_only_enum() {
+    assert_eq!(DisplayOnlyEnum::Alpha.to_string(), "alpha");
+    assert_eq!(
+        DisplayOnlyEnum::Beta { msg: "hi".into() }.to_string(),
+        "beta: hi"
+    );
+    assert_eq!(DisplayOnlyEnum::Gamma(7).to_string(), "gamma: 7");
 }

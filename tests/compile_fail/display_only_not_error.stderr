@@ -1,0 +1,12 @@
+error[E0277]: the trait bound `NotAnError: std::error::Error` is not satisfied
+ --> tests/compile_fail/display_only_not_error.rs:7:38
+  |
+7 |     let _: &dyn core::error::Error = &NotAnError;
+  |                                      ^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `std::error::Error` is not implemented for `NotAnError`
+ --> tests/compile_fail/display_only_not_error.rs:4:1
+  |
+4 | struct NotAnError;
+  | ^^^^^^^^^^^^^^^^^
+  = note: required for the cast from `&NotAnError` to `&dyn std::error::Error`
