@@ -1,0 +1,5 @@
+error: expected string literal
+ --> tests/compile_fail/display_bad_arg.rs:4:11
+  |
+4 | #[display(not_a_string)]
+  |           ^^^^^^^^^^^^

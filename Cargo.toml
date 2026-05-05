@@ -1,0 +1,14 @@
+[workspace]
+members = ["errare-derive"]
+resolver = "2"
+
+[package]
+name = "errare"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+errare-derive = { path = "errare-derive" }
+
+[dev-dependencies]
+trybuild = "1"

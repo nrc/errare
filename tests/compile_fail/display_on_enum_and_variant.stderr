@@ -1,0 +1,5 @@
+error: cannot use #[display] on both the enum and its variants
+ --> tests/compile_fail/display_on_enum_and_variant.rs:6:15
+  |
+6 |     #[display("variant")]
+  |               ^^^^^^^^^
