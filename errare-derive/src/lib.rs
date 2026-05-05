@@ -118,7 +118,6 @@ mod error;
 ///
 /// Using `#[from]` on a unit struct or unit variant (zero fields) is a
 /// compile error.
-
 #[proc_macro_derive(Error, attributes(display, noctor, from))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

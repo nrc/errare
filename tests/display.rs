@@ -1,5 +1,11 @@
 use errare::{Display, Error};
 
+#[derive(Debug, Display)]
+pub enum EmptyDisplay {}
+
+#[derive(Debug, Display)]
+pub struct EmptyBracesDisplay {}
+
 // derive(Error) — display attribute on structs
 
 #[derive(Debug, Error)]
@@ -187,4 +193,15 @@ fn display_only_enum() {
         "beta: hi"
     );
     assert_eq!(DisplayOnlyEnum::Gamma(7).to_string(), "gamma: 7");
+}
+
+#[test]
+fn empty_enum_display() {
+    fn assert_display<T: core::fmt::Display>() {}
+    assert_display::<EmptyDisplay>();
+}
+
+#[test]
+fn empty_braces_struct_display() {
+    assert_eq!(EmptyBracesDisplay {}.to_string(), "EmptyBracesDisplay");
 }

@@ -56,9 +56,13 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     })
                     .collect::<syn::Result<_>>()?;
 
-                quote! {
-                    match self {
-                        #(#arms,)*
+                if arms.is_empty() {
+                    quote! { unreachable!() }
+                } else {
+                    quote! {
+                        match self {
+                            #(#arms,)*
+                        }
                     }
                 }
             }

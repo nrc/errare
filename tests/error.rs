@@ -4,6 +4,12 @@ use errare::Error;
 pub struct UnitError;
 
 #[derive(Debug, Error)]
+pub enum EmptyError {}
+
+#[derive(Debug, Error)]
+pub struct EmptyBracesError {}
+
+#[derive(Debug, Error)]
 pub enum EnumError {
     Foo,
 }
@@ -23,4 +29,15 @@ fn source_is_none_by_default() {
     use core::error::Error;
     assert!(UnitError.source().is_none());
     assert!(EnumError::Foo.source().is_none());
+}
+
+#[test]
+fn empty_enum_error() {
+    fn assert_error<T: core::error::Error>() {}
+    assert_error::<EmptyError>();
+}
+
+#[test]
+fn empty_braces_struct_error() {
+    let _: &dyn core::error::Error = &EmptyBracesError {};
 }

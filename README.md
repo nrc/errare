@@ -18,14 +18,13 @@ pub enum FooError {
 
 - `derive(Error)`: custom derive for implementing `core::error::Error`, and related `impl`s.
 - `display` attributes and `derive(Display)`: for deriving `core::fmt::Display`.
-- Generates constructor functions (opt-out with `noctor`).
-- [tracing] integration: part of the Errare philosophy is that tracing/logging and error handled are
-  closely related but distinct activities. Some logging is tightly integrated with Errare error handling.
+- Generates constructor functions (opt-out with `#[noctor]`).
+- Generate `From` impls using `#[from]`.
 
 ## Guidelines for error design
 
 Errare is a library with some opinions on what errors should look like. It works best if you follow
-these guidelines, but doesn't force you into following them.
+these guidelines, but shouldn't force you into following them.
 
 For more general advice on error handling see TODO.
 
@@ -41,9 +40,10 @@ For more general advice on error handling see TODO.
   - backtrace/provide and source in Error trait
 - context for creating errors/logging
   - thread-local, task-local, or global (or None), via feature
+- debug mode
 - minimise dependencies
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
-  - maybe separate crate
+  - maybe in a separate crate
 
 ## About the name
 

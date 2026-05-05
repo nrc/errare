@@ -40,12 +40,11 @@ fn is_numeric(ty: &syn::Type) -> bool {
         "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
         "f32", "f64",
     ];
-    if let syn::Type::Path(tp) = ty {
-        if tp.qself.is_none() {
-            if let Some(ident) = tp.path.get_ident() {
-                return NUMERIC.contains(&ident.to_string().as_str());
-            }
-        }
+    if let syn::Type::Path(tp) = ty
+        && tp.qself.is_none()
+        && let Some(ident) = tp.path.get_ident()
+    {
+        return NUMERIC.contains(&ident.to_string().as_str());
     }
     false
 }
