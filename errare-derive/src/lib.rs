@@ -63,8 +63,47 @@ mod error;
 ///     Public,    // pub fn public() -> Self is generated
 /// }
 /// ```
+///
+/// # `#[from]` attribute
+///
+/// Generates a [`core::convert::From`] impl. Applied to a struct, it goes on the
+/// struct itself; applied to an enum, it goes on individual variants.
+///
+/// For a **single-field** struct or variant, `From<FieldType>` is generated:
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[from]
+/// struct IoError(std::io::Error);
+/// // generates: impl From<std::io::Error> for IoError
+///
+/// #[derive(Error)]
+/// enum AppError {
+///     #[from]
+///     Io(std::io::Error),
+///     #[from]
+///     Parse { source: std::num::ParseIntError },
+/// }
+/// // generates: impl From<std::io::Error> for AppError
+/// //            impl From<std::num::ParseIntError> for AppError
+/// ```
+///
+/// For a **multi-field** struct or variant, `From<(T1, T2, ...)>` is generated
+/// with the tuple destructured into the fields:
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[from]
+/// struct Detailed(String, u32);
+/// // generates: impl From<(String, u32)> for Detailed
+///
+/// let err = Detailed::from(("oops".to_string(), 42));
+/// ```
+///
+/// Using `#[from]` on a unit struct or unit variant (zero fields) is a
+/// compile error.
 
-#[proc_macro_derive(Error, attributes(display, noctor))]
+#[proc_macro_derive(Error, attributes(display, noctor, from))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand(input, true)
@@ -131,6 +170,6 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
 
 fn expand(input: DeriveInput, with_error_impl: bool) -> syn::Result<TokenStream2> {
     let display = display::expand(&input)?;
-    let error = with_error_impl.then(|| error::expand(&input));
+    let error = with_error_impl.then(|| error::expand(&input)).transpose()?;
     Ok(quote! { #display #error })
 }

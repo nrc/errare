@@ -1,0 +1,5 @@
+error: #[from] requires at least one field
+ --> tests/compile_fail/from_no_fields.rs:4:1
+  |
+4 | #[from]
+  | ^^^^^^^
