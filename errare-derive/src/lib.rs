@@ -18,6 +18,10 @@ mod error;
 /// (snake_case) is generated for each enum variant. Arguments match the fields
 /// of the struct or variant.
 ///
+/// Numeric fields (`u8`–`u128`, `i8`–`i128`, `usize`, `isize`, `f32`, `f64`)
+/// use the plain field type. All other fields use `impl Into<FieldType>`, so
+/// callers can pass `&str` where `String` is expected, for example.
+///
 /// ```rust,ignore
 /// #[derive(Error)]
 /// #[display("not found: {id}")]
@@ -27,6 +31,18 @@ mod error;
 /// // generates: pub fn new(id: u32) -> Self
 ///
 /// let err = NotFound::new(42);
+/// ```
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[display("error {code}: {message}")]
+/// struct CodeError {
+///     code: u32,
+///     message: String,
+/// }
+/// // generates: pub fn new(code: u32, message: impl Into<String>) -> Self
+///
+/// let err = CodeError::new(404, "not found");  // &str accepted directly
 /// ```
 ///
 /// ```rust,ignore

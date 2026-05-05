@@ -44,14 +44,14 @@ fn ctor_unit_struct() {
 
 #[test]
 fn ctor_named_struct() {
-    let err = NamedCtor::new(42, "oops".into());
+    let err = NamedCtor::new(42, "oops");
     assert_eq!(err.code, 42);
     assert_eq!(err.message, "oops");
 }
 
 #[test]
 fn ctor_tuple_struct() {
-    let err = TupleCtor::new(42, "oops".into());
+    let err = TupleCtor::new(42, "oops");
     assert_eq!(err.0, 42);
     assert_eq!(err.1, "oops");
 }
@@ -64,13 +64,13 @@ fn ctor_enum_unit_variant() {
 
 #[test]
 fn ctor_enum_named_variant() {
-    let err = EnumCtor::named(42, "oops".into());
+    let err = EnumCtor::named(42, "oops");
     assert!(matches!(err, EnumCtor::Named { code: 42, .. }));
 }
 
 #[test]
 fn ctor_enum_tuple_variant() {
-    let err = EnumCtor::tuple(42, "oops".into());
+    let err = EnumCtor::tuple(42, "oops");
     assert!(matches!(err, EnumCtor::Tuple(42, _)));
 }
 

@@ -35,22 +35,54 @@ fn to_snake_case(s: &str) -> String {
     out
 }
 
+fn is_numeric(ty: &syn::Type) -> bool {
+    const NUMERIC: &[&str] = &[
+        "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+        "f32", "f64",
+    ];
+    if let syn::Type::Path(tp) = ty {
+        if tp.qself.is_none() {
+            if let Some(ident) = tp.path.get_ident() {
+                return NUMERIC.contains(&ident.to_string().as_str());
+            }
+        }
+    }
+    false
+}
+
+fn ctor_param(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
+    if is_numeric(ty) {
+        quote! { #name: #ty }
+    } else {
+        quote! { #name: impl ::core::convert::Into<#ty> }
+    }
+}
+
+fn ctor_expr(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
+    if is_numeric(ty) {
+        quote! { #name }
+    } else {
+        quote! { #name.into() }
+    }
+}
+
 fn ctor_params(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
-            let params = named.named.iter().map(|f| {
-                let name = f.ident.as_ref().unwrap();
-                let ty = &f.ty;
-                quote! { #name: #ty }
-            });
+            let params: Vec<_> = named
+                .named
+                .iter()
+                .map(|f| ctor_param(f.ident.as_ref().unwrap(), &f.ty))
+                .collect();
             quote! { #(#params),* }
         }
         Fields::Unnamed(unnamed) => {
-            let params = unnamed.unnamed.iter().enumerate().map(|(i, f)| {
-                let name = format_ident!("_{}", i);
-                let ty = &f.ty;
-                quote! { #name: #ty }
-            });
+            let params: Vec<_> = unnamed
+                .unnamed
+                .iter()
+                .enumerate()
+                .map(|(i, f)| ctor_param(&format_ident!("_{}", i), &f.ty))
+                .collect();
             quote! { #(#params),* }
         }
         Fields::Unit => quote! {},
@@ -60,12 +92,25 @@ fn ctor_params(fields: &Fields) -> TokenStream2 {
 fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
-            let names = named.named.iter().map(|f| f.ident.as_ref().unwrap());
-            quote! { Self { #(#names),* } }
+            let inits: Vec<_> = named
+                .named
+                .iter()
+                .map(|f| {
+                    let name = f.ident.as_ref().unwrap();
+                    let expr = ctor_expr(name, &f.ty);
+                    quote! { #name: #expr }
+                })
+                .collect();
+            quote! { Self { #(#inits),* } }
         }
         Fields::Unnamed(unnamed) => {
-            let vars = (0..unnamed.unnamed.len()).map(|i| format_ident!("_{}", i));
-            quote! { Self(#(#vars),*) }
+            let exprs: Vec<_> = unnamed
+                .unnamed
+                .iter()
+                .enumerate()
+                .map(|(i, f)| ctor_expr(&format_ident!("_{}", i), &f.ty))
+                .collect();
+            quote! { Self(#(#exprs),*) }
         }
         Fields::Unit => quote! { Self },
     }
@@ -74,12 +119,25 @@ fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
 fn variant_ctor_body(vname: &syn::Ident, fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
-            let names = named.named.iter().map(|f| f.ident.as_ref().unwrap());
-            quote! { Self::#vname { #(#names),* } }
+            let inits: Vec<_> = named
+                .named
+                .iter()
+                .map(|f| {
+                    let name = f.ident.as_ref().unwrap();
+                    let expr = ctor_expr(name, &f.ty);
+                    quote! { #name: #expr }
+                })
+                .collect();
+            quote! { Self::#vname { #(#inits),* } }
         }
         Fields::Unnamed(unnamed) => {
-            let vars = (0..unnamed.unnamed.len()).map(|i| format_ident!("_{}", i));
-            quote! { Self::#vname(#(#vars),*) }
+            let exprs: Vec<_> = unnamed
+                .unnamed
+                .iter()
+                .enumerate()
+                .map(|(i, f)| ctor_expr(&format_ident!("_{}", i), &f.ty))
+                .collect();
+            quote! { Self::#vname(#(#exprs),*) }
         }
         Fields::Unit => quote! { Self::#vname },
     }
