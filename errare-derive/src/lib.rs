@@ -148,7 +148,35 @@ mod error;
 ///
 /// Using `#[from]` on a unit struct or variant, or when all fields have
 /// defaults, is a compile error.
-#[proc_macro_derive(Error, attributes(display, noctor, from))]
+///
+/// # `#[subsets]` attribute
+///
+/// Generates `From<Self>` impls for a list of target types. Currently only
+/// supported on enums.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[subsets(Full)]
+/// enum Partial {
+///     Io(std::io::Error),
+///     Parse { source: std::num::ParseIntError },
+/// }
+///
+/// #[derive(Error)]
+/// enum Full {
+///     Io(std::io::Error),
+///     Parse { source: std::num::ParseIntError },
+///     Other(String),
+/// }
+/// // generates: impl From<Partial> for Full
+/// ```
+///
+/// Each variant of `Self` is mapped to the identically-named variant in the
+/// target type, forwarding all fields by position or name. The target type
+/// must contain every variant of `Self`; a mismatch is a compile error.
+///
+/// Multiple targets can be listed: `#[subsets(A, B, C)]`.
+#[proc_macro_derive(Error, attributes(display, noctor, from, subsets))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand(input, true)

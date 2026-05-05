@@ -64,76 +64,76 @@ pub enum EnumFromNamed {
 
 #[test]
 fn from_partial_defaults_named() {
-    let err = PartialDefaultsNamed::from("oops".to_string());
+    let err: PartialDefaultsNamed = "oops".to_string().into();
     assert_eq!(err.msg, "oops");
     assert_eq!(err.code, 0);
 }
 
 #[test]
 fn from_partial_defaults_tuple() {
-    let err = PartialDefaultsTuple::from("oops".to_string());
+    let err: PartialDefaultsTuple = "oops".to_string().into();
     assert_eq!(err.0, "oops");
     assert_eq!(err.1, 99);
 }
 
 #[test]
 fn from_variant_named_default() {
-    let err = EnumWithDefaults::from("oops".to_string());
+    let err: EnumWithDefaults = "oops".to_string().into();
     assert!(matches!(err, EnumWithDefaults::NotFound { code: 404, .. }));
 }
 
 #[test]
 fn from_variant_positional_default() {
-    let err = EnumWithDefaults::from(42u32);
+    let err: EnumWithDefaults = 42u32.into();
     assert!(matches!(err, EnumWithDefaults::Detailed(_, 42)));
 }
 
 #[test]
 fn from_unnamed_struct() {
-    let err = TupleFrom::from("oops".to_string());
+    let err: TupleFrom = "oops".to_string().into();
     assert_eq!(err.0, "oops");
 }
 
 #[test]
 fn from_named_struct() {
-    let err = NamedFrom::from("oops".to_string());
+    let err: NamedFrom = "oops".to_string().into();
     assert_eq!(err.msg, "oops");
 }
 
 #[test]
 fn from_unnamed_variant() {
-    let err = EnumFrom::from("oops".to_string());
+    let err: EnumFrom = "oops".to_string().into();
     assert!(matches!(err, EnumFrom::Str(_)));
 }
 
 #[test]
 fn from_named_variant() {
-    let err = EnumFrom::from(42u32);
+    let err: EnumFrom = 42u32.into();
     assert!(matches!(err, EnumFrom::Num { code: 42 }));
 }
 
 #[test]
 fn from_multi_unnamed_struct() {
-    let err = MultiTupleFrom::from(("oops".to_string(), 42u32));
+    let err: MultiTupleFrom = ("oops".to_string(), 42u32).into();
     assert_eq!(err.0, "oops");
     assert_eq!(err.1, 42);
 }
 
 #[test]
 fn from_multi_named_struct() {
-    let err = MultiNamedFrom::from(("oops".to_string(), 42u32));
+    let err: MultiNamedFrom = ("oops".to_string(), 42u32).into();
     assert_eq!(err.msg, "oops");
     assert_eq!(err.code, 42);
 }
 
 #[test]
 fn from_multi_unnamed_variant() {
-    let err = EnumFrom::from(("oops".to_string(), 42u32));
+    let err: EnumFrom = ("oops".to_string(), 42u32).into();
     assert!(matches!(err, EnumFrom::Both(_, 42)));
 }
 
 #[test]
 fn from_multi_named_variant() {
-    let err = EnumFromNamed::from(("oops".to_string(), 99i32));
+    let err: EnumFromNamed = ("oops".to_string(), 99i32).into();
     assert!(matches!(err, EnumFromNamed::BothNamed { code: 99, .. }));
 }

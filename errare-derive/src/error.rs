@@ -10,10 +10,12 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let ctor = ctor_impl(input);
     let from = from_impls(input)?;
+    let subsets = subsets_impls(input)?;
     Ok(quote! {
         impl #impl_generics ::core::error::Error for #name #ty_generics #where_clause {}
         #ctor
         #from
+        #subsets
     })
 }
 
@@ -459,5 +461,79 @@ fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
             })
             .collect(),
         Data::Union(_) => Ok(quote! {}),
+    }
+}
+
+fn get_subsets_attr(attrs: &[Attribute]) -> Result<Option<Vec<syn::Path>>> {
+    let Some(attr) = attrs.iter().find(|a| a.path().is_ident("subsets")) else {
+        return Ok(None);
+    };
+    match &attr.meta {
+        Meta::List(list) => {
+            let paths =
+                list.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)?;
+            Ok(Some(paths.into_iter().collect()))
+        }
+        _ => Err(Error::new_spanned(
+            attr,
+            "expected `#[subsets(TypeA, TypeB, ...)]`",
+        )),
+    }
+}
+
+fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
+    let name = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+
+    let Some(targets) = get_subsets_attr(&input.attrs)? else {
+        return Ok(quote! {});
+    };
+
+    match &input.data {
+        Data::Enum(data) => targets
+            .iter()
+            .map(|target| {
+                let arms: Vec<TokenStream2> = data
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        let vname = &v.ident;
+                        match &v.fields {
+                            Fields::Named(named) => {
+                                let field_names: Vec<_> = named
+                                    .named
+                                    .iter()
+                                    .map(|f| f.ident.as_ref().unwrap())
+                                    .collect();
+                                quote! {
+                                    #name::#vname { #(#field_names),* } => #target::#vname { #(#field_names),* }
+                                }
+                            }
+                            Fields::Unnamed(unnamed) => {
+                                let vars: Vec<_> =
+                                    (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
+                                quote! {
+                                    #name::#vname(#(#vars),*) => #target::#vname(#(#vars),*)
+                                }
+                            }
+                            Fields::Unit => quote! {
+                                #name::#vname => #target::#vname
+                            },
+                        }
+                    })
+                    .collect();
+
+                Ok(quote! {
+                    impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
+                        fn from(value: #name #ty_generics) -> Self {
+                            match value {
+                                #(#arms,)*
+                            }
+                        }
+                    }
+                })
+            })
+            .collect(),
+        Data::Struct(_) | Data::Union(_) => todo!("subsets for structs"),
     }
 }
