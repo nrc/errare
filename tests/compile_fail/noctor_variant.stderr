@@ -1,0 +1,38 @@
+error[E0277]: `NoctorVariant` doesn't implement `Debug`
+ --> tests/compile_fail/noctor_variant.rs:4:6
+  |
+4 | enum NoctorVariant {
+  |      ^^^^^^^^^^^^^ the trait `Debug` is not implemented for `NoctorVariant`
+  |
+  = note: add `#[derive(Debug)]` to `NoctorVariant` or manually `impl Debug for NoctorVariant`
+note: required by a bound in `std::error::Error`
+ --> $RUST/core/src/error.rs
+  |
+  | pub trait Error: Debug + Display {
+  |                  ^^^^^ required by this bound in `Error`
+help: consider annotating `NoctorVariant` with `#[derive(Debug)]`
+  |
+4 + #[derive(Debug)]
+5 | enum NoctorVariant {
+  |
+
+error[E0599]: no variant or associated item named `skipped` found for enum `NoctorVariant` in the current scope
+  --> tests/compile_fail/noctor_variant.rs:11:28
+   |
+ 4 | enum NoctorVariant {
+   | ------------------ variant or associated item `skipped` not found for this enum
+...
+11 |     let _ = NoctorVariant::skipped();
+   |                            ^^^^^^^ variant or associated item not found in `NoctorVariant`
+   |
+note: if you're trying to build a new `NoctorVariant`, consider using `NoctorVariant::generated` which returns `NoctorVariant`
+  --> tests/compile_fail/noctor_variant.rs:3:10
+   |
+ 3 | #[derive(Error)]
+   |          ^^^^^
+   = note: this error originates in the derive macro `Error` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: there is a variant with a similar name
+   |
+11 -     let _ = NoctorVariant::skipped();
+11 +     let _ = NoctorVariant::Skipped;
+   |

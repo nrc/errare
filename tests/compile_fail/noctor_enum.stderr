@@ -1,0 +1,32 @@
+error[E0277]: `NoctorEnum` doesn't implement `Debug`
+ --> tests/compile_fail/noctor_enum.rs:5:6
+  |
+5 | enum NoctorEnum {
+  |      ^^^^^^^^^^ the trait `Debug` is not implemented for `NoctorEnum`
+  |
+  = note: add `#[derive(Debug)]` to `NoctorEnum` or manually `impl Debug for NoctorEnum`
+note: required by a bound in `std::error::Error`
+ --> $RUST/core/src/error.rs
+  |
+  | pub trait Error: Debug + Display {
+  |                  ^^^^^ required by this bound in `Error`
+help: consider annotating `NoctorEnum` with `#[derive(Debug)]`
+  |
+5 + #[derive(Debug)]
+6 | enum NoctorEnum {
+  |
+
+error[E0599]: no variant or associated item named `foo` found for enum `NoctorEnum` in the current scope
+  --> tests/compile_fail/noctor_enum.rs:10:25
+   |
+ 5 | enum NoctorEnum {
+   | --------------- variant or associated item `foo` not found for this enum
+...
+10 |     let _ = NoctorEnum::foo();
+   |                         ^^^ variant or associated item not found in `NoctorEnum`
+   |
+help: there is a variant with a similar name
+   |
+10 -     let _ = NoctorEnum::foo();
+10 +     let _ = NoctorEnum::Foo;
+   |

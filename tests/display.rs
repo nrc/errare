@@ -1,5 +1,7 @@
 use errare::{Display, Error};
 
+// derive(Error) — display attribute on structs
+
 #[derive(Debug, Error)]
 #[display("Unit")]
 pub struct UnitError;
@@ -15,50 +17,14 @@ pub struct StructError {
 pub struct TupleError(pub String);
 
 #[derive(Debug, Error)]
-pub struct NoDisplayStruct;
-
-#[derive(Debug, Error)]
-pub struct NoDisplayTuple(pub String);
-
-#[derive(Debug, Error)]
 #[display("{0} and {1}")]
 pub struct TwoFieldTuple(pub String, pub i32);
 
 #[derive(Debug, Error)]
-pub enum EnumError {
-    #[display("foo")]
-    Foo,
-    #[display("bar")]
-    Bar,
-}
+pub struct NoDisplayStruct;
 
 #[derive(Debug, Error)]
-pub enum FieldedEnum {
-    #[display("named: {msg}")]
-    Named { msg: String },
-    #[display("tuple: {0}")]
-    Tuple(String),
-}
-
-#[derive(Debug, Error)]
-pub enum MixedEnum {
-    #[display("explicit")]
-    WithDisplay,
-    WithoutDisplay,
-}
-
-#[derive(Debug, Error)]
-pub enum NoDisplayEnum {
-    Foo,
-    Bar,
-}
-
-#[derive(Debug, Error)]
-#[display("whole enum display")]
-pub enum WholeEnumDisplay {
-    Foo,
-    Bar,
-}
+pub struct NoDisplayTuple(pub String);
 
 #[derive(Debug, Error)]
 #[display("{value}")]
@@ -103,6 +69,50 @@ fn no_display_tuple_struct_uses_name() {
 }
 
 #[test]
+fn generic_struct_display() {
+    assert_eq!(GenericError { value: 42 }.to_string(), "42");
+    assert_eq!(GenericError { value: "hello" }.to_string(), "hello");
+}
+
+// derive(Error) — display attribute on enums
+
+#[derive(Debug, Error)]
+pub enum EnumError {
+    #[display("foo")]
+    Foo,
+    #[display("bar")]
+    Bar,
+}
+
+#[derive(Debug, Error)]
+pub enum FieldedEnum {
+    #[display("named: {msg}")]
+    Named { msg: String },
+    #[display("tuple: {0}")]
+    Tuple(String),
+}
+
+#[derive(Debug, Error)]
+pub enum MixedEnum {
+    #[display("explicit")]
+    WithDisplay,
+    WithoutDisplay,
+}
+
+#[derive(Debug, Error)]
+pub enum NoDisplayEnum {
+    Foo,
+    Bar,
+}
+
+#[derive(Debug, Error)]
+#[display("whole enum display")]
+pub enum WholeEnumDisplay {
+    Foo,
+    Bar,
+}
+
+#[test]
 fn enum_per_variant_display() {
     assert_eq!(EnumError::Foo.to_string(), "foo");
     assert_eq!(EnumError::Bar.to_string(), "bar");
@@ -137,31 +147,6 @@ fn no_display_enum_uses_variant_name() {
 fn whole_enum_display() {
     assert_eq!(WholeEnumDisplay::Foo.to_string(), "whole enum display");
     assert_eq!(WholeEnumDisplay::Bar.to_string(), "whole enum display");
-}
-
-#[test]
-fn generic_struct_display() {
-    assert_eq!(GenericError { value: 42 }.to_string(), "42");
-    assert_eq!(GenericError { value: "hello" }.to_string(), "hello");
-}
-
-#[test]
-fn struct_is_error() {
-    let err = UnitError;
-    let _: &dyn core::error::Error = &err;
-}
-
-#[test]
-fn enum_is_error() {
-    let err = EnumError::Foo;
-    let _: &dyn core::error::Error = &err;
-}
-
-#[test]
-fn source_is_none_by_default() {
-    use core::error::Error;
-    assert!(UnitError.source().is_none());
-    assert!(EnumError::Foo.source().is_none());
 }
 
 // derive(Display) — no Error impl

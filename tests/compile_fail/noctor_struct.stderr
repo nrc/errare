@@ -1,0 +1,26 @@
+error[E0277]: `NoctorStruct` doesn't implement `Debug`
+ --> tests/compile_fail/noctor_struct.rs:5:8
+  |
+5 | struct NoctorStruct;
+  |        ^^^^^^^^^^^^ the trait `Debug` is not implemented for `NoctorStruct`
+  |
+  = note: add `#[derive(Debug)]` to `NoctorStruct` or manually `impl Debug for NoctorStruct`
+note: required by a bound in `std::error::Error`
+ --> $RUST/core/src/error.rs
+  |
+  | pub trait Error: Debug + Display {
+  |                  ^^^^^ required by this bound in `Error`
+help: consider annotating `NoctorStruct` with `#[derive(Debug)]`
+  |
+5 + #[derive(Debug)]
+6 | struct NoctorStruct;
+  |
+
+error[E0599]: no function or associated item named `new` found for struct `NoctorStruct` in the current scope
+ --> tests/compile_fail/noctor_struct.rs:8:27
+  |
+5 | struct NoctorStruct;
+  | ------------------- function or associated item `new` not found for this struct
+...
+8 |     let _ = NoctorStruct::new();
+  |                           ^^^ function or associated item not found in `NoctorStruct`

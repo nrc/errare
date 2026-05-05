@@ -18,6 +18,7 @@ pub enum FooError {
 
 - `derive(Error)`: custom derive for implementing `core::error::Error`, and related `impl`s.
 - `display` attributes and `derive(Display)`: for deriving `core::fmt::Display`.
+- Generates constructor functions (opt-out with `noctor`).
 - [tracing] integration: part of the Errare philosophy is that tracing/logging and error handled are
   closely related but distinct activities. Some logging is tightly integrated with Errare error handling.
 
@@ -30,7 +31,6 @@ For more general advice on error handling see TODO.
 
 ## Features TODO
 
-- constructors
 - refinement 'subtyping' - how to declare? Generate From impls.
   - handle From for foreign error types
   - sharing declarations for sub-setting or overlapping types
