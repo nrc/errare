@@ -116,8 +116,38 @@ mod error;
 /// let err = Detailed::from(("oops".to_string(), 42));
 /// ```
 ///
-/// Using `#[from]` on a unit struct or unit variant (zero fields) is a
-/// compile error.
+/// ## Defaults
+///
+/// `#[from(field = expr)]` (named fields) or `#[from(N = expr)]` (positional
+/// fields) supply a compile-time value for specific fields, removing them from
+/// the `From` type. Non-defaulted fields still determine the `From` type as
+/// above. At least one field must remain non-defaulted.
+///
+/// Non-numeric default values are passed through [`Into`] so literals like
+/// `"text"` work where `String` is expected. Numeric types (`u8`–`u128`,
+/// `i8`–`i128`, `usize`, `isize`, `f32`, `f64`) are used directly.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// enum AppError {
+///     // From<String>; code is always 404
+///     #[from(code = 404)]
+///     NotFound { msg: String, code: u32 },
+///
+///     // From<u32>; label is always "unknown"
+///     #[from(0 = "unknown")]
+///     Detailed(String, u32),
+/// }
+///
+/// let e = AppError::from("page missing".to_string());
+/// // → AppError::NotFound { msg: "page missing", code: 404 }
+///
+/// let e = AppError::from(503u32);
+/// // → AppError::Detailed("unknown".to_string(), 503)
+/// ```
+///
+/// Using `#[from]` on a unit struct or variant, or when all fields have
+/// defaults, is a compile error.
 #[proc_macro_derive(Error, attributes(display, noctor, from))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

@@ -18,8 +18,52 @@ fn has_noctor(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("noctor"))
 }
 
-fn get_from_attr(attrs: &[Attribute]) -> Option<&Attribute> {
-    attrs.iter().find(|attr| attr.path().is_ident("from"))
+struct FromDefault {
+    key: FromDefaultKey,
+    value: syn::Expr,
+}
+
+enum FromDefaultKey {
+    Named(syn::Ident),
+    Index(usize),
+}
+
+impl syn::parse::Parse for FromDefault {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let key = if input.peek(syn::Ident) {
+            FromDefaultKey::Named(input.parse()?)
+        } else if input.peek(syn::LitInt) {
+            let lit: syn::LitInt = input.parse()?;
+            FromDefaultKey::Index(lit.base10_parse()?)
+        } else {
+            return Err(input.error("expected field name or index"));
+        };
+        let _: syn::Token![=] = input.parse()?;
+        let value = input.parse()?;
+        Ok(FromDefault { key, value })
+    }
+}
+
+fn get_from_attr(attrs: &[Attribute]) -> syn::Result<Option<(&Attribute, Vec<FromDefault>)>> {
+    let Some(attr) = attrs.iter().find(|a| a.path().is_ident("from")) else {
+        return Ok(None);
+    };
+    let defaults = match &attr.meta {
+        syn::Meta::Path(_) => vec![],
+        syn::Meta::List(list) => {
+            let parsed = list.parse_args_with(
+                syn::punctuated::Punctuated::<FromDefault, syn::Token![,]>::parse_terminated,
+            )?;
+            parsed.into_iter().collect()
+        }
+        syn::Meta::NameValue(_) => {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "expected `#[from]` or `#[from(...)]`",
+            ));
+        }
+    };
+    Ok(Some((attr, defaults)))
 }
 
 fn to_snake_case(s: &str) -> String {
@@ -35,6 +79,10 @@ fn to_snake_case(s: &str) -> String {
     out
 }
 
+fn unnamed_field_var(i: usize) -> proc_macro2::Ident {
+    format_ident!("_{}", i)
+}
+
 fn is_numeric(ty: &syn::Type) -> bool {
     const NUMERIC: &[&str] = &[
         "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
@@ -47,6 +95,35 @@ fn is_numeric(ty: &syn::Type) -> bool {
         return NUMERIC.contains(&ident.to_string().as_str());
     }
     false
+}
+
+fn apply_default(expr: &syn::Expr, ty: &syn::Type) -> TokenStream2 {
+    if is_numeric(ty) {
+        quote! { #expr }
+    } else {
+        quote! { ::core::convert::Into::<#ty>::into(#expr) }
+    }
+}
+
+fn ctor_inits_named(named: &syn::FieldsNamed) -> Vec<TokenStream2> {
+    named
+        .named
+        .iter()
+        .map(|f| {
+            let name = f.ident.as_ref().unwrap();
+            let expr = ctor_expr(name, &f.ty);
+            quote! { #name: #expr }
+        })
+        .collect()
+}
+
+fn ctor_exprs_unnamed(unnamed: &syn::FieldsUnnamed) -> Vec<TokenStream2> {
+    unnamed
+        .unnamed
+        .iter()
+        .enumerate()
+        .map(|(i, f)| ctor_expr(&unnamed_field_var(i), &f.ty))
+        .collect()
 }
 
 fn ctor_param(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
@@ -80,7 +157,7 @@ fn ctor_params(fields: &Fields) -> TokenStream2 {
                 .unnamed
                 .iter()
                 .enumerate()
-                .map(|(i, f)| ctor_param(&format_ident!("_{}", i), &f.ty))
+                .map(|(i, f)| ctor_param(&unnamed_field_var(i), &f.ty))
                 .collect();
             quote! { #(#params),* }
         }
@@ -91,24 +168,11 @@ fn ctor_params(fields: &Fields) -> TokenStream2 {
 fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
-            let inits: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| {
-                    let name = f.ident.as_ref().unwrap();
-                    let expr = ctor_expr(name, &f.ty);
-                    quote! { #name: #expr }
-                })
-                .collect();
+            let inits = ctor_inits_named(named);
             quote! { Self { #(#inits),* } }
         }
         Fields::Unnamed(unnamed) => {
-            let exprs: Vec<_> = unnamed
-                .unnamed
-                .iter()
-                .enumerate()
-                .map(|(i, f)| ctor_expr(&format_ident!("_{}", i), &f.ty))
-                .collect();
+            let exprs = ctor_exprs_unnamed(unnamed);
             quote! { Self(#(#exprs),*) }
         }
         Fields::Unit => quote! { Self },
@@ -118,24 +182,11 @@ fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
 fn variant_ctor_body(vname: &syn::Ident, fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
-            let inits: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| {
-                    let name = f.ident.as_ref().unwrap();
-                    let expr = ctor_expr(name, &f.ty);
-                    quote! { #name: #expr }
-                })
-                .collect();
+            let inits = ctor_inits_named(named);
             quote! { Self::#vname { #(#inits),* } }
         }
         Fields::Unnamed(unnamed) => {
-            let exprs: Vec<_> = unnamed
-                .unnamed
-                .iter()
-                .enumerate()
-                .map(|(i, f)| ctor_expr(&format_ident!("_{}", i), &f.ty))
-                .collect();
+            let exprs = ctor_exprs_unnamed(unnamed);
             quote! { Self::#vname(#(#exprs),*) }
         }
         Fields::Unit => quote! { Self::#vname },
@@ -192,102 +243,181 @@ fn ctor_impl(input: &DeriveInput) -> TokenStream2 {
     }
 }
 
-// Returns (from_type, param_pattern, from_body), or None if there are no fields.
-// Single field: from_type is the field type, param is `value`.
-// Multiple fields: from_type is a tuple, param destructures it.
-fn struct_from(fields: &Fields) -> Option<(TokenStream2, TokenStream2, TokenStream2)> {
-    match fields {
-        Fields::Named(named) if named.named.len() == 1 => {
-            let field = named.named.first().unwrap();
-            let fname = field.ident.as_ref().unwrap();
-            let ty = &field.ty;
-            Some((
-                quote! { #ty },
-                quote! { value },
-                quote! { Self { #fname: value } },
-            ))
+// Shared logic for named fields with defaults.
+// Returns (from_type, param, per-field inits).
+// Errors if every field has a default (no non-defaulted fields to convert from).
+fn named_from_parts(
+    named: &syn::FieldsNamed,
+    defaults: &[FromDefault],
+    attr: &Attribute,
+) -> syn::Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+    let default_for = |fname: &syn::Ident| -> Option<&syn::Expr> {
+        defaults.iter().find_map(|d| match &d.key {
+            FromDefaultKey::Named(n) if n == fname => Some(&d.value),
+            _ => None,
+        })
+    };
+
+    let from_fields: Vec<_> = named
+        .named
+        .iter()
+        .filter(|f| default_for(f.ident.as_ref().unwrap()).is_none())
+        .collect();
+
+    let (from_type, param) = match from_fields.len() {
+        0 => {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "#[from] requires at least one field without a default",
+            ));
         }
-        Fields::Named(named) if !named.named.is_empty() => {
-            let fnames: Vec<_> = named
-                .named
+        1 => {
+            let ty = &from_fields[0].ty;
+            (quote! { #ty }, quote! { value })
+        }
+        _ => {
+            let ftypes: Vec<_> = from_fields.iter().map(|f| &f.ty).collect();
+            let fnames: Vec<_> = from_fields
                 .iter()
                 .map(|f| f.ident.as_ref().unwrap())
                 .collect();
-            let ftypes: Vec<_> = named.named.iter().map(|f| &f.ty).collect();
-            Some((
-                quote! { (#(#ftypes),*) },
-                quote! { (#(#fnames),*) },
-                quote! { Self { #(#fnames),* } },
-            ))
+            (quote! { (#(#ftypes),*) }, quote! { (#(#fnames),*) })
         }
-        Fields::Unnamed(unnamed) if unnamed.unnamed.len() == 1 => {
-            let ty = &unnamed.unnamed.first().unwrap().ty;
-            Some((quote! { #ty }, quote! { value }, quote! { Self(value) }))
+    };
+
+    let is_single = from_fields.len() == 1;
+    let inits: Vec<TokenStream2> = named
+        .named
+        .iter()
+        .map(|f| {
+            let fname = f.ident.as_ref().unwrap();
+            let ty = &f.ty;
+            if let Some(expr) = default_for(fname) {
+                let init = apply_default(expr, ty);
+                quote! { #fname: #init }
+            } else if is_single {
+                quote! { #fname: value }
+            } else {
+                quote! { #fname }
+            }
+        })
+        .collect();
+
+    Ok((from_type, param, inits))
+}
+
+// Shared logic for unnamed fields with defaults.
+// Returns (from_type, param, per-field exprs).
+// Errors if every field has a default (no non-defaulted fields to convert from).
+fn unnamed_from_parts(
+    unnamed: &syn::FieldsUnnamed,
+    defaults: &[FromDefault],
+    attr: &Attribute,
+) -> syn::Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+    let default_for = |index: usize| -> Option<&syn::Expr> {
+        defaults.iter().find_map(|d| match &d.key {
+            FromDefaultKey::Index(i) if *i == index => Some(&d.value),
+            _ => None,
+        })
+    };
+
+    let mut from_counter = 0usize;
+    let field_data: Vec<(Option<proc_macro2::Ident>, Option<&syn::Expr>, &syn::Type)> = unnamed
+        .unnamed
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if let Some(expr) = default_for(i) {
+                (None, Some(expr), &f.ty)
+            } else {
+                let var = unnamed_field_var(from_counter);
+                from_counter += 1;
+                (Some(var), None, &f.ty)
+            }
+        })
+        .collect();
+
+    let from_fields: Vec<(&proc_macro2::Ident, &syn::Type)> = field_data
+        .iter()
+        .filter_map(|(var, _, ty)| var.as_ref().map(|v| (v, *ty)))
+        .collect();
+
+    let (from_type, param) = match from_fields.len() {
+        0 => {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "#[from] requires at least one field without a default",
+            ));
         }
-        Fields::Unnamed(unnamed) if !unnamed.unnamed.is_empty() => {
-            let ftypes: Vec<_> = unnamed.unnamed.iter().map(|f| &f.ty).collect();
-            let fvars: Vec<_> = (0..unnamed.unnamed.len())
-                .map(|i| format_ident!("_{}", i))
-                .collect();
-            Some((
-                quote! { (#(#ftypes),*) },
-                quote! { (#(#fvars),*) },
-                quote! { Self(#(#fvars),*) },
-            ))
+        1 => {
+            let ty = from_fields[0].1;
+            (quote! { #ty }, quote! { value })
         }
-        _ => None,
+        _ => {
+            let ftypes: Vec<_> = from_fields.iter().map(|(_, ty)| ty).collect();
+            let fvars: Vec<_> = from_fields.iter().map(|(v, _)| v).collect();
+            (quote! { (#(#ftypes),*) }, quote! { (#(#fvars),*) })
+        }
+    };
+
+    let is_single = from_fields.len() == 1;
+    let exprs: Vec<TokenStream2> = field_data
+        .iter()
+        .map(|(var, default_expr, ty)| {
+            if let Some(expr) = default_expr {
+                apply_default(expr, ty)
+            } else if is_single {
+                quote! { value }
+            } else {
+                let v = var.as_ref().unwrap();
+                quote! { #v }
+            }
+        })
+        .collect();
+
+    Ok((from_type, param, exprs))
+}
+
+fn struct_from(
+    fields: &Fields,
+    defaults: &[FromDefault],
+    attr: &Attribute,
+) -> syn::Result<(TokenStream2, TokenStream2, TokenStream2)> {
+    match fields {
+        Fields::Named(named) => {
+            let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
+            Ok((from_type, param, quote! { Self { #(#inits),* } }))
+        }
+        Fields::Unnamed(unnamed) => {
+            let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
+            Ok((from_type, param, quote! { Self(#(#exprs),*) }))
+        }
+        Fields::Unit => Err(syn::Error::new_spanned(
+            attr,
+            "#[from] requires at least one field",
+        )),
     }
 }
 
-// Returns (from_type, param_pattern, from_body), or None if there are no fields.
 fn variant_from(
     vname: &syn::Ident,
     fields: &Fields,
-) -> Option<(TokenStream2, TokenStream2, TokenStream2)> {
+    defaults: &[FromDefault],
+    attr: &Attribute,
+) -> syn::Result<(TokenStream2, TokenStream2, TokenStream2)> {
     match fields {
-        Fields::Named(named) if named.named.len() == 1 => {
-            let field = named.named.first().unwrap();
-            let fname = field.ident.as_ref().unwrap();
-            let ty = &field.ty;
-            Some((
-                quote! { #ty },
-                quote! { value },
-                quote! { Self::#vname { #fname: value } },
-            ))
+        Fields::Named(named) => {
+            let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
+            Ok((from_type, param, quote! { Self::#vname { #(#inits),* } }))
         }
-        Fields::Named(named) if !named.named.is_empty() => {
-            let fnames: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| f.ident.as_ref().unwrap())
-                .collect();
-            let ftypes: Vec<_> = named.named.iter().map(|f| &f.ty).collect();
-            Some((
-                quote! { (#(#ftypes),*) },
-                quote! { (#(#fnames),*) },
-                quote! { Self::#vname { #(#fnames),* } },
-            ))
+        Fields::Unnamed(unnamed) => {
+            let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
+            Ok((from_type, param, quote! { Self::#vname(#(#exprs),*) }))
         }
-        Fields::Unnamed(unnamed) if unnamed.unnamed.len() == 1 => {
-            let ty = &unnamed.unnamed.first().unwrap().ty;
-            Some((
-                quote! { #ty },
-                quote! { value },
-                quote! { Self::#vname(value) },
-            ))
-        }
-        Fields::Unnamed(unnamed) if !unnamed.unnamed.is_empty() => {
-            let ftypes: Vec<_> = unnamed.unnamed.iter().map(|f| &f.ty).collect();
-            let fvars: Vec<_> = (0..unnamed.unnamed.len())
-                .map(|i| format_ident!("_{}", i))
-                .collect();
-            Some((
-                quote! { (#(#ftypes),*) },
-                quote! { (#(#fvars),*) },
-                quote! { Self::#vname(#(#fvars),*) },
-            ))
-        }
-        _ => None,
+        Fields::Unit => Err(syn::Error::new_spanned(
+            attr,
+            "#[from] requires at least one field",
+        )),
     }
 }
 
@@ -297,12 +427,10 @@ fn from_impls(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     match &input.data {
         Data::Struct(data) => {
-            let Some(attr) = get_from_attr(&input.attrs) else {
+            let Some((attr, defaults)) = get_from_attr(&input.attrs)? else {
                 return Ok(quote! {});
             };
-            let (from_ty, param, body) = struct_from(&data.fields).ok_or_else(|| {
-                syn::Error::new_spanned(attr, "#[from] requires at least one field")
-            })?;
+            let (from_ty, param, body) = struct_from(&data.fields, &defaults, attr)?;
             Ok(quote! {
                 impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                     fn from(#param: #from_ty) -> Self { #body }
@@ -312,12 +440,15 @@ fn from_impls(input: &DeriveInput) -> syn::Result<TokenStream2> {
         Data::Enum(data) => data
             .variants
             .iter()
-            .filter_map(|v| get_from_attr(&v.attrs).map(|attr| (v, attr)))
-            .map(|(v, attr)| {
+            .filter_map(|v| {
+                get_from_attr(&v.attrs)
+                    .map(|opt| opt.map(|(attr, defaults)| (v, attr, defaults)))
+                    .transpose()
+            })
+            .map(|r| {
+                let (v, attr, defaults) = r?;
                 let vname = &v.ident;
-                let (from_ty, param, body) = variant_from(vname, &v.fields).ok_or_else(|| {
-                    syn::Error::new_spanned(attr, "#[from] requires at least one field")
-                })?;
+                let (from_ty, param, body) = variant_from(vname, &v.fields, &defaults, attr)?;
                 Ok(quote! {
                     impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                         fn from(#param: #from_ty) -> Self { #body }

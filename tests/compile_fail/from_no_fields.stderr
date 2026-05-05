@@ -3,3 +3,27 @@ error: #[from] requires at least one field
   |
 4 | #[from]
   | ^^^^^^^
+
+error: #[from] requires at least one field without a default
+ --> tests/compile_fail/from_no_fields.rs:8:1
+  |
+8 | #[from]
+  | ^^^^^^^
+
+error: #[from] requires at least one field
+  --> tests/compile_fail/from_no_fields.rs:13:5
+   |
+13 |     #[from]
+   |     ^^^^^^^
+
+error: #[from] requires at least one field without a default
+  --> tests/compile_fail/from_no_fields.rs:20:1
+   |
+20 | #[from(code = 99)]
+   | ^^^^^^^^^^^^^^^^^^
+
+error: #[from] requires at least one field without a default
+  --> tests/compile_fail/from_no_fields.rs:26:1
+   |
+26 | #[from(0 = 99)]
+   | ^^^^^^^^^^^^^^^

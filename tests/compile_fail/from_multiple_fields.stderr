@@ -1,5 +1,0 @@
-error: #[from] requires at least one field
- --> tests/compile_fail/from_multiple_fields.rs:5:5
-  |
-5 |     #[from]
-  |     ^^^^^^^

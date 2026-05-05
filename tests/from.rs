@@ -1,5 +1,27 @@
 use errare::Error;
 
+// defaults — partial
+#[derive(Debug, Error)]
+#[from(code = 0)]
+pub struct PartialDefaultsNamed {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(1 = 99)]
+pub struct PartialDefaultsTuple(pub String, pub u32);
+
+#[derive(Debug, Error)]
+pub enum EnumWithDefaults {
+    // default on a named field; From<String>
+    #[from(code = 404)]
+    NotFound { msg: String, code: u32 },
+    // default on a positional field; From<u32>
+    #[from(0 = "unknown")]
+    Detailed(String, u32),
+}
+
 #[derive(Debug, Error)]
 #[from]
 pub struct TupleFrom(pub String);
@@ -38,6 +60,32 @@ pub enum EnumFrom {
 pub enum EnumFromNamed {
     #[from]
     BothNamed { msg: String, code: i32 },
+}
+
+#[test]
+fn from_partial_defaults_named() {
+    let err = PartialDefaultsNamed::from("oops".to_string());
+    assert_eq!(err.msg, "oops");
+    assert_eq!(err.code, 0);
+}
+
+#[test]
+fn from_partial_defaults_tuple() {
+    let err = PartialDefaultsTuple::from("oops".to_string());
+    assert_eq!(err.0, "oops");
+    assert_eq!(err.1, 99);
+}
+
+#[test]
+fn from_variant_named_default() {
+    let err = EnumWithDefaults::from("oops".to_string());
+    assert!(matches!(err, EnumWithDefaults::NotFound { code: 404, .. }));
+}
+
+#[test]
+fn from_variant_positional_default() {
+    let err = EnumWithDefaults::from(42u32);
+    assert!(matches!(err, EnumWithDefaults::Detailed(_, 42)));
 }
 
 #[test]
