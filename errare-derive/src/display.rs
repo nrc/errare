@@ -1,8 +1,8 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Fields, LitStr};
+use syn::{Attribute, Data, DeriveInput, Error, Fields, Index, LitStr, Result};
 
-pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
+pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let name_str = name.to_string();
@@ -25,7 +25,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     .find_map(|v| get_display_attr(&v.attrs).transpose())
                     .transpose()?
                 {
-                    return Err(syn::Error::new_spanned(
+                    return Err(Error::new_spanned(
                         &vlit,
                         "cannot use #[display] on both the enum and its variants",
                     ));
@@ -54,7 +54,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                             })
                         }
                     })
-                    .collect::<syn::Result<_>>()?;
+                    .collect::<Result<_>>()?;
 
                 if arms.is_empty() {
                     quote! { unreachable!() }
@@ -68,7 +68,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
         Data::Union(_) => {
-            return Err(syn::Error::new_spanned(
+            return Err(Error::new_spanned(
                 name,
                 "Display cannot be derived for unions",
             ));
@@ -84,7 +84,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     })
 }
 
-fn get_display_attr(attrs: &[Attribute]) -> syn::Result<Option<LitStr>> {
+fn get_display_attr(attrs: &[Attribute]) -> Result<Option<LitStr>> {
     attrs
         .iter()
         .find(|attr| attr.path().is_ident("display"))
@@ -187,8 +187,7 @@ fn fmt_expr_for_struct_fields(fields: &Fields, lit: &LitStr) -> TokenStream2 {
             let field_vars: Vec<_> = (0..unnamed.unnamed.len())
                 .map(|i| quote::format_ident!("_{}", i))
                 .collect();
-            let indices: Vec<syn::Index> =
-                (0..unnamed.unnamed.len()).map(syn::Index::from).collect();
+            let indices: Vec<Index> = (0..unnamed.unnamed.len()).map(Index::from).collect();
             quote! {
                 #(let #field_vars = &self.#indices;)*
                 write!(f, #lit)

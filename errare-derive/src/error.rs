@@ -1,8 +1,11 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use syn::{Attribute, Data, DeriveInput, Fields};
+use syn::{
+    Attribute, Data, DeriveInput, Error, Expr, Fields, FieldsNamed, FieldsUnnamed, Ident, LitInt,
+    Meta, Result, Type, punctuated::Punctuated,
+};
 
-pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
+pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let ctor = ctor_impl(input);
@@ -20,20 +23,20 @@ fn has_noctor(attrs: &[Attribute]) -> bool {
 
 struct FromDefault {
     key: FromDefaultKey,
-    value: syn::Expr,
+    value: Expr,
 }
 
 enum FromDefaultKey {
-    Named(syn::Ident),
+    Named(Ident),
     Index(usize),
 }
 
 impl syn::parse::Parse for FromDefault {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        let key = if input.peek(syn::Ident) {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let key = if input.peek(Ident) {
             FromDefaultKey::Named(input.parse()?)
-        } else if input.peek(syn::LitInt) {
-            let lit: syn::LitInt = input.parse()?;
+        } else if input.peek(LitInt) {
+            let lit: LitInt = input.parse()?;
             FromDefaultKey::Index(lit.base10_parse()?)
         } else {
             return Err(input.error("expected field name or index"));
@@ -44,20 +47,19 @@ impl syn::parse::Parse for FromDefault {
     }
 }
 
-fn get_from_attr(attrs: &[Attribute]) -> syn::Result<Option<(&Attribute, Vec<FromDefault>)>> {
+fn get_from_attr(attrs: &[Attribute]) -> Result<Option<(&Attribute, Vec<FromDefault>)>> {
     let Some(attr) = attrs.iter().find(|a| a.path().is_ident("from")) else {
         return Ok(None);
     };
     let defaults = match &attr.meta {
-        syn::Meta::Path(_) => vec![],
-        syn::Meta::List(list) => {
-            let parsed = list.parse_args_with(
-                syn::punctuated::Punctuated::<FromDefault, syn::Token![,]>::parse_terminated,
-            )?;
+        Meta::Path(_) => vec![],
+        Meta::List(list) => {
+            let parsed =
+                list.parse_args_with(Punctuated::<FromDefault, syn::Token![,]>::parse_terminated)?;
             parsed.into_iter().collect()
         }
-        syn::Meta::NameValue(_) => {
-            return Err(syn::Error::new_spanned(
+        Meta::NameValue(_) => {
+            return Err(Error::new_spanned(
                 attr,
                 "expected `#[from]` or `#[from(...)]`",
             ));
@@ -79,16 +81,16 @@ fn to_snake_case(s: &str) -> String {
     out
 }
 
-fn unnamed_field_var(i: usize) -> proc_macro2::Ident {
+fn unnamed_field_var(i: usize) -> Ident {
     format_ident!("_{}", i)
 }
 
-fn is_numeric(ty: &syn::Type) -> bool {
+fn is_numeric(ty: &Type) -> bool {
     const NUMERIC: &[&str] = &[
         "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
         "f32", "f64",
     ];
-    if let syn::Type::Path(tp) = ty
+    if let Type::Path(tp) = ty
         && tp.qself.is_none()
         && let Some(ident) = tp.path.get_ident()
     {
@@ -97,7 +99,7 @@ fn is_numeric(ty: &syn::Type) -> bool {
     false
 }
 
-fn apply_default(expr: &syn::Expr, ty: &syn::Type) -> TokenStream2 {
+fn apply_default(expr: &Expr, ty: &Type) -> TokenStream2 {
     if is_numeric(ty) {
         quote! { #expr }
     } else {
@@ -105,7 +107,7 @@ fn apply_default(expr: &syn::Expr, ty: &syn::Type) -> TokenStream2 {
     }
 }
 
-fn ctor_inits_named(named: &syn::FieldsNamed) -> Vec<TokenStream2> {
+fn ctor_inits_named(named: &FieldsNamed) -> Vec<TokenStream2> {
     named
         .named
         .iter()
@@ -117,7 +119,7 @@ fn ctor_inits_named(named: &syn::FieldsNamed) -> Vec<TokenStream2> {
         .collect()
 }
 
-fn ctor_exprs_unnamed(unnamed: &syn::FieldsUnnamed) -> Vec<TokenStream2> {
+fn ctor_exprs_unnamed(unnamed: &FieldsUnnamed) -> Vec<TokenStream2> {
     unnamed
         .unnamed
         .iter()
@@ -126,7 +128,7 @@ fn ctor_exprs_unnamed(unnamed: &syn::FieldsUnnamed) -> Vec<TokenStream2> {
         .collect()
 }
 
-fn ctor_param(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
+fn ctor_param(name: &Ident, ty: &Type) -> TokenStream2 {
     if is_numeric(ty) {
         quote! { #name: #ty }
     } else {
@@ -134,7 +136,7 @@ fn ctor_param(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
     }
 }
 
-fn ctor_expr(name: &syn::Ident, ty: &syn::Type) -> TokenStream2 {
+fn ctor_expr(name: &Ident, ty: &Type) -> TokenStream2 {
     if is_numeric(ty) {
         quote! { #name }
     } else {
@@ -179,7 +181,7 @@ fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
     }
 }
 
-fn variant_ctor_body(vname: &syn::Ident, fields: &Fields) -> TokenStream2 {
+fn variant_ctor_body(vname: &Ident, fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
             let inits = ctor_inits_named(named);
@@ -247,11 +249,11 @@ fn ctor_impl(input: &DeriveInput) -> TokenStream2 {
 // Returns (from_type, param, per-field inits).
 // Errors if every field has a default (no non-defaulted fields to convert from).
 fn named_from_parts(
-    named: &syn::FieldsNamed,
+    named: &FieldsNamed,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> syn::Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
-    let default_for = |fname: &syn::Ident| -> Option<&syn::Expr> {
+) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+    let default_for = |fname: &Ident| -> Option<&Expr> {
         defaults.iter().find_map(|d| match &d.key {
             FromDefaultKey::Named(n) if n == fname => Some(&d.value),
             _ => None,
@@ -266,7 +268,7 @@ fn named_from_parts(
 
     let (from_type, param) = match from_fields.len() {
         0 => {
-            return Err(syn::Error::new_spanned(
+            return Err(Error::new_spanned(
                 attr,
                 "#[from] requires at least one field without a default",
             ));
@@ -310,11 +312,11 @@ fn named_from_parts(
 // Returns (from_type, param, per-field exprs).
 // Errors if every field has a default (no non-defaulted fields to convert from).
 fn unnamed_from_parts(
-    unnamed: &syn::FieldsUnnamed,
+    unnamed: &FieldsUnnamed,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> syn::Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
-    let default_for = |index: usize| -> Option<&syn::Expr> {
+) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+    let default_for = |index: usize| -> Option<&Expr> {
         defaults.iter().find_map(|d| match &d.key {
             FromDefaultKey::Index(i) if *i == index => Some(&d.value),
             _ => None,
@@ -322,7 +324,7 @@ fn unnamed_from_parts(
     };
 
     let mut from_counter = 0usize;
-    let field_data: Vec<(Option<proc_macro2::Ident>, Option<&syn::Expr>, &syn::Type)> = unnamed
+    let field_data: Vec<(Option<Ident>, Option<&Expr>, &Type)> = unnamed
         .unnamed
         .iter()
         .enumerate()
@@ -337,14 +339,14 @@ fn unnamed_from_parts(
         })
         .collect();
 
-    let from_fields: Vec<(&proc_macro2::Ident, &syn::Type)> = field_data
+    let from_fields: Vec<(&Ident, &Type)> = field_data
         .iter()
         .filter_map(|(var, _, ty)| var.as_ref().map(|v| (v, *ty)))
         .collect();
 
     let (from_type, param) = match from_fields.len() {
         0 => {
-            return Err(syn::Error::new_spanned(
+            return Err(Error::new_spanned(
                 attr,
                 "#[from] requires at least one field without a default",
             ));
@@ -382,7 +384,7 @@ fn struct_from(
     fields: &Fields,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> syn::Result<(TokenStream2, TokenStream2, TokenStream2)> {
+) -> Result<(TokenStream2, TokenStream2, TokenStream2)> {
     match fields {
         Fields::Named(named) => {
             let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
@@ -392,7 +394,7 @@ fn struct_from(
             let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
             Ok((from_type, param, quote! { Self(#(#exprs),*) }))
         }
-        Fields::Unit => Err(syn::Error::new_spanned(
+        Fields::Unit => Err(Error::new_spanned(
             attr,
             "#[from] requires at least one field",
         )),
@@ -400,11 +402,11 @@ fn struct_from(
 }
 
 fn variant_from(
-    vname: &syn::Ident,
+    vname: &Ident,
     fields: &Fields,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> syn::Result<(TokenStream2, TokenStream2, TokenStream2)> {
+) -> Result<(TokenStream2, TokenStream2, TokenStream2)> {
     match fields {
         Fields::Named(named) => {
             let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
@@ -414,14 +416,14 @@ fn variant_from(
             let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
             Ok((from_type, param, quote! { Self::#vname(#(#exprs),*) }))
         }
-        Fields::Unit => Err(syn::Error::new_spanned(
+        Fields::Unit => Err(Error::new_spanned(
             attr,
             "#[from] requires at least one field",
         )),
     }
 }
 
-fn from_impls(input: &DeriveInput) -> syn::Result<TokenStream2> {
+fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 

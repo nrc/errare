@@ -17,7 +17,7 @@ pub enum FooError {
 ## Features
 
 - `derive(Error)`: custom derive for implementing `core::error::Error`, and related `impl`s.
-- `display` attributes and `derive(Display)`: for deriving `core::fmt::Display`.
+- `display` attributes and `derive(Display)`: for deriving `Display`.
 - Generates constructor functions (opt-out with `#[noctor]`).
 - Generate `From` impls using `#[from]`.
 
