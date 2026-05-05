@@ -7,6 +7,9 @@ name = "errare"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+tokio = []
+
 [dependencies]
 errare-derive = { path = "errare-derive" }
 

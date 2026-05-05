@@ -1,3 +1,6 @@
+pub mod context;
+pub mod metadata;
+
 #[doc(inline)]
 pub use errare_derive::Display;
 #[doc(inline)]
@@ -12,13 +15,42 @@ pub enum Context {
     Global,
     #[default]
     ThreadLocal,
-    // TODO require tokio feature
+    #[cfg(feature = "tokio")]
     TokioTaskLocal,
 }
 
-pub fn init(_context: Context) -> Result<(), ErrareError> {
+/// Initialize errare with the given configutation.
+///
+/// If this function is not called, errare will use the default configuration.
+pub fn init(_config: Config) -> Result<(), ErrareError> {
     Ok(())
 }
 
 #[derive(Error, Clone, Debug)]
 pub enum ErrareError {}
+
+/// Configures errare.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// What kind of context is supported by errare.
+    pub context: Context,
+    /// Whether errare operates in debug more. Default follows `debug_assertions`.
+    pub debug_mode: bool,
+}
+
+impl Config {
+    /// Create a debug configuration.
+    pub fn new() -> Self {
+        let debug_mode = cfg!(debug_assertions);
+        Config {
+            context: Context::default(),
+            debug_mode,
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::new()
+    }
+}
