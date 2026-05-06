@@ -49,6 +49,21 @@ impl syn::parse::Parse for FromDefault {
     }
 }
 
+impl FromDefault {
+    fn for_name(&self, name: &Ident) -> Option<&Expr> {
+        match &self.key {
+            FromDefaultKey::Named(n) if n == name => Some(&self.value),
+            _ => None,
+        }
+    }
+    fn for_index(&self, index: usize) -> Option<&Expr> {
+        match &self.key {
+            FromDefaultKey::Index(i) if *i == index => Some(&self.value),
+            _ => None,
+        }
+    }
+}
+
 struct CtorAttr {
     variant: Option<Ident>,
     defaults: Vec<FromDefault>,
@@ -189,16 +204,14 @@ fn named_ctor_with_defaults_parts(
     named: &FieldsNamed,
     defaults: &[FromDefault],
 ) -> (Vec<TokenStream2>, Vec<TokenStream2>) {
-    let default_for = |fname: &Ident| -> Option<&Expr> {
-        defaults.iter().find_map(|d| match &d.key {
-            FromDefaultKey::Named(n) if n == fname => Some(&d.value),
-            _ => None,
-        })
-    };
     let params: Vec<_> = named
         .named
         .iter()
-        .filter(|f| default_for(f.ident.as_ref().unwrap()).is_none())
+        .filter(|f| {
+            defaults
+                .iter()
+                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+        })
         .map(|f| ctor_param(f.ident.as_ref().unwrap(), &f.ty))
         .collect();
     let inits: Vec<_> = named
@@ -206,7 +219,7 @@ fn named_ctor_with_defaults_parts(
         .iter()
         .map(|f| {
             let fname = f.ident.as_ref().unwrap();
-            if let Some(expr) = default_for(fname) {
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
                 let init = apply_default(expr, &f.ty);
                 quote! { #fname: #init }
             } else {
@@ -222,12 +235,6 @@ fn unnamed_ctor_with_defaults_parts(
     unnamed: &FieldsUnnamed,
     defaults: &[FromDefault],
 ) -> (Vec<TokenStream2>, Vec<TokenStream2>) {
-    let default_for = |index: usize| -> Option<&Expr> {
-        defaults.iter().find_map(|d| match &d.key {
-            FromDefaultKey::Index(i) if *i == index => Some(&d.value),
-            _ => None,
-        })
-    };
     let mut param_counter = 0usize;
     let mut params = vec![];
     let exprs: Vec<_> = unnamed
@@ -235,7 +242,7 @@ fn unnamed_ctor_with_defaults_parts(
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            if let Some(expr) = default_for(i) {
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
                 apply_default(expr, &f.ty)
             } else {
                 let var = unnamed_field_var(param_counter);
@@ -248,44 +255,25 @@ fn unnamed_ctor_with_defaults_parts(
     (params, exprs)
 }
 
-fn struct_ctor_with_defaults(
+fn ctor_with_defaults(
+    vname: Option<&Ident>,
     fields: &Fields,
     defaults: &[FromDefault],
 ) -> (TokenStream2, TokenStream2) {
+    let prefix = match vname {
+        None => quote! { Self },
+        Some(v) => quote! { Self::#v },
+    };
     match fields {
         Fields::Named(named) => {
             let (params, inits) = named_ctor_with_defaults_parts(named, defaults);
-            (quote! { #(#params),* }, quote! { Self { #(#inits),* } })
+            (quote! { #(#params),* }, quote! { #prefix { #(#inits),* } })
         }
         Fields::Unnamed(unnamed) => {
             let (params, exprs) = unnamed_ctor_with_defaults_parts(unnamed, defaults);
-            (quote! { #(#params),* }, quote! { Self(#(#exprs),*) })
+            (quote! { #(#params),* }, quote! { #prefix(#(#exprs),*) })
         }
-        Fields::Unit => (quote! {}, quote! { Self }),
-    }
-}
-
-fn variant_ctor_with_defaults(
-    vname: &Ident,
-    fields: &Fields,
-    defaults: &[FromDefault],
-) -> (TokenStream2, TokenStream2) {
-    match fields {
-        Fields::Named(named) => {
-            let (params, inits) = named_ctor_with_defaults_parts(named, defaults);
-            (
-                quote! { #(#params),* },
-                quote! { Self::#vname { #(#inits),* } },
-            )
-        }
-        Fields::Unnamed(unnamed) => {
-            let (params, exprs) = unnamed_ctor_with_defaults_parts(unnamed, defaults);
-            (
-                quote! { #(#params),* },
-                quote! { Self::#vname(#(#exprs),*) },
-            )
-        }
-        Fields::Unit => (quote! {}, quote! { Self::#vname }),
+        Fields::Unit => (quote! {}, prefix),
     }
 }
 
@@ -328,44 +316,34 @@ fn ctor_params(fields: &Fields) -> TokenStream2 {
     }
 }
 
-fn struct_ctor_body(fields: &Fields) -> TokenStream2 {
+fn ctor_body(vname: Option<&Ident>, fields: &Fields) -> TokenStream2 {
+    let prefix = match vname {
+        None => quote! { Self },
+        Some(v) => quote! { Self::#v },
+    };
     match fields {
         Fields::Named(named) => {
             let inits = ctor_inits_named(named);
-            quote! { Self { #(#inits),* } }
+            quote! { #prefix { #(#inits),* } }
         }
         Fields::Unnamed(unnamed) => {
             let exprs = ctor_exprs_unnamed(unnamed);
-            quote! { Self(#(#exprs),*) }
+            quote! { #prefix(#(#exprs),*) }
         }
-        Fields::Unit => quote! { Self },
-    }
-}
-
-fn variant_ctor_body(vname: &Ident, fields: &Fields) -> TokenStream2 {
-    match fields {
-        Fields::Named(named) => {
-            let inits = ctor_inits_named(named);
-            quote! { Self::#vname { #(#inits),* } }
-        }
-        Fields::Unnamed(unnamed) => {
-            let exprs = ctor_exprs_unnamed(unnamed);
-            quote! { Self::#vname(#(#exprs),*) }
-        }
-        Fields::Unit => quote! { Self::#vname },
+        Fields::Unit => prefix,
     }
 }
 
 fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
     let item_ctor = get_ctor_attr(&input.attrs)?;
 
-    if let Some((attr, _)) = &item_ctor {
-        if has_noctor(&input.attrs) {
-            return Err(Error::new_spanned(
-                attr,
-                "#[ctor] and #[noctor] cannot be combined",
-            ));
-        }
+    if let Some((attr, _)) = &item_ctor
+        && has_noctor(&input.attrs)
+    {
+        return Err(Error::new_spanned(
+            attr,
+            "#[ctor] and #[noctor] cannot be combined",
+        ));
     }
 
     if has_noctor(&input.attrs) {
@@ -378,9 +356,9 @@ fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
     let fns: Vec<TokenStream2> = match &input.data {
         Data::Struct(data) => {
             let params = ctor_params(&data.fields);
-            let body = struct_ctor_body(&data.fields);
+            let body = ctor_body(None, &data.fields);
             let ctor_defaults = item_ctor.map(|(_, c)| c.defaults).unwrap_or_default();
-            let (wd_params, wd_body) = struct_ctor_with_defaults(&data.fields, &ctor_defaults);
+            let (wd_params, wd_body) = ctor_with_defaults(None, &data.fields, &ctor_defaults);
             vec![
                 quote! {
                     #[track_caller]
@@ -410,7 +388,7 @@ fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                         Error::new_spanned(*attr, format!("variant `{vname}` not found in enum"))
                     })?;
                 let (new_params, new_body) =
-                    variant_ctor_with_defaults(vname, &v.fields, &ctor.defaults);
+                    ctor_with_defaults(Some(vname), &v.fields, &ctor.defaults);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn new(#new_params) -> Self { #new_body }
@@ -443,7 +421,7 @@ fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                 let vname = &v.ident;
                 let fn_name = format_ident!("{}", to_snake_case(&vname.to_string()));
                 let params = ctor_params(&v.fields);
-                let body = variant_ctor_body(vname, &v.fields);
+                let body = ctor_body(Some(vname), &v.fields);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #fn_name(#params) -> Self { #body }
@@ -451,8 +429,7 @@ fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
 
                 let wd_defaults = variant_ctor.map(|(_, vc)| vc.defaults).unwrap_or_default();
                 let wd_fn_name = format_ident!("{}_with_defaults", fn_name);
-                let (wd_params, wd_body) =
-                    variant_ctor_with_defaults(vname, &v.fields, &wd_defaults);
+                let (wd_params, wd_body) = ctor_with_defaults(Some(vname), &v.fields, &wd_defaults);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #wd_fn_name(#wd_params) -> Self { #wd_body }
@@ -483,17 +460,14 @@ fn named_from_parts(
     defaults: &[FromDefault],
     attr: &Attribute,
 ) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
-    let default_for = |fname: &Ident| -> Option<&Expr> {
-        defaults.iter().find_map(|d| match &d.key {
-            FromDefaultKey::Named(n) if n == fname => Some(&d.value),
-            _ => None,
-        })
-    };
-
     let from_fields: Vec<_> = named
         .named
         .iter()
-        .filter(|f| default_for(f.ident.as_ref().unwrap()).is_none())
+        .filter(|f| {
+            defaults
+                .iter()
+                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+        })
         .collect();
 
     let (from_type, param) = match from_fields.len() {
@@ -524,7 +498,7 @@ fn named_from_parts(
         .map(|f| {
             let fname = f.ident.as_ref().unwrap();
             let ty = &f.ty;
-            if let Some(expr) = default_for(fname) {
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
                 let init = apply_default(expr, ty);
                 quote! { #fname: #init }
             } else if is_single {
@@ -546,20 +520,13 @@ fn unnamed_from_parts(
     defaults: &[FromDefault],
     attr: &Attribute,
 ) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
-    let default_for = |index: usize| -> Option<&Expr> {
-        defaults.iter().find_map(|d| match &d.key {
-            FromDefaultKey::Index(i) if *i == index => Some(&d.value),
-            _ => None,
-        })
-    };
-
     let mut from_counter = 0usize;
     let field_data: Vec<(Option<Ident>, Option<&Expr>, &Type)> = unnamed
         .unnamed
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            if let Some(expr) = default_for(i) {
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
                 (None, Some(expr), &f.ty)
             } else {
                 let var = unnamed_field_var(from_counter);
@@ -610,41 +577,24 @@ fn unnamed_from_parts(
     Ok((from_type, param, exprs))
 }
 
-fn struct_from(
+fn build_from(
+    vname: Option<&Ident>,
     fields: &Fields,
     defaults: &[FromDefault],
     attr: &Attribute,
 ) -> Result<(TokenStream2, TokenStream2, TokenStream2)> {
+    let prefix = match vname {
+        None => quote! { Self },
+        Some(v) => quote! { Self::#v },
+    };
     match fields {
         Fields::Named(named) => {
             let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
-            Ok((from_type, param, quote! { Self { #(#inits),* } }))
+            Ok((from_type, param, quote! { #prefix { #(#inits),* } }))
         }
         Fields::Unnamed(unnamed) => {
             let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
-            Ok((from_type, param, quote! { Self(#(#exprs),*) }))
-        }
-        Fields::Unit => Err(Error::new_spanned(
-            attr,
-            "#[from] requires at least one field",
-        )),
-    }
-}
-
-fn variant_from(
-    vname: &Ident,
-    fields: &Fields,
-    defaults: &[FromDefault],
-    attr: &Attribute,
-) -> Result<(TokenStream2, TokenStream2, TokenStream2)> {
-    match fields {
-        Fields::Named(named) => {
-            let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
-            Ok((from_type, param, quote! { Self::#vname { #(#inits),* } }))
-        }
-        Fields::Unnamed(unnamed) => {
-            let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
-            Ok((from_type, param, quote! { Self::#vname(#(#exprs),*) }))
+            Ok((from_type, param, quote! { #prefix(#(#exprs),*) }))
         }
         Fields::Unit => Err(Error::new_spanned(
             attr,
@@ -662,7 +612,7 @@ fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
             let Some((attr, defaults)) = get_from_attr(&input.attrs)? else {
                 return Ok(quote! {});
             };
-            let (from_ty, param, body) = struct_from(&data.fields, &defaults, attr)?;
+            let (from_ty, param, body) = build_from(None, &data.fields, &defaults, attr)?;
             Ok(quote! {
                 impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                     fn from(#param: #from_ty) -> Self { #body }
@@ -680,7 +630,7 @@ fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
             .map(|r| {
                 let (v, attr, defaults) = r?;
                 let vname = &v.ident;
-                let (from_ty, param, body) = variant_from(vname, &v.fields, &defaults, attr)?;
+                let (from_ty, param, body) = build_from(Some(vname), &v.fields, &defaults, attr)?;
                 Ok(quote! {
                     impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                         fn from(#param: #from_ty) -> Self { #body }
