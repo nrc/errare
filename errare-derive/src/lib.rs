@@ -313,6 +313,57 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Generates [`From`] impls for a list of target types without deriving [`Error`].
+///
+/// This is the standalone form of the `#[subsets(...)]` helper attribute on
+/// [`derive(Error)`]. Use it when you need `From<Self> for Target` impls but
+/// do not want (or cannot use) the full `derive(Error)` derivation.
+///
+/// The attribute takes a comma-separated list of target types. The rules for
+/// what gets generated are identical to those documented on [`derive(Error)`]:
+///
+/// - **Enums**: each variant is matched by name and its fields forwarded to the
+///   identically-named variant in the target.
+/// - **Structs**: all fields are forwarded positionally to a tuple variant in
+///   the target whose name matches the struct.
+///
+/// ```rust,ignore
+/// use errare_derive::subsets;
+///
+/// #[subsets(Full)]
+/// enum Partial {
+///     Io(std::io::Error),
+///     Parse { source: std::num::ParseIntError },
+/// }
+///
+/// enum Full {
+///     Io(std::io::Error),
+///     Parse { source: std::num::ParseIntError },
+///     Other(String),
+/// }
+/// // generates: impl From<Partial> for Full
+/// ```
+#[proc_macro_attribute]
+pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
+    let targets = parse_macro_input!(args with syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated);
+    let targets: Vec<syn::Path> = targets.into_iter().collect();
+
+    let input: TokenStream2 = input.into();
+    let derive_input: DeriveInput = match syn::parse2(input.clone()) {
+        Ok(d) => d,
+        Err(e) => return e.into_compile_error().into(),
+    };
+
+    let from_impls =
+        error::subsets_for(&derive_input, &targets).unwrap_or_else(syn::Error::into_compile_error);
+
+    quote! {
+        #input
+        #from_impls
+    }
+    .into()
+}
+
 fn expand(input: DeriveInput, with_error_impl: bool) -> syn::Result<TokenStream2> {
     let display = display::expand(&input)?;
     let error = with_error_impl.then(|| error::expand(&input)).transpose()?;

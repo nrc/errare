@@ -709,13 +709,9 @@ fn get_subsets_attr(attrs: &[Attribute]) -> Result<Option<Vec<syn::Path>>> {
     }
 }
 
-fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
+pub(crate) fn subsets_for(input: &DeriveInput, targets: &[syn::Path]) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-
-    let Some(targets) = get_subsets_attr(&input.attrs)? else {
-        return Ok(quote! {});
-    };
 
     match &input.data {
         Data::Enum(data) => targets
@@ -798,4 +794,11 @@ fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
             .collect(),
         Data::Union(_) => unreachable!("subsets cannot be derived for unions"),
     }
+}
+
+fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
+    let Some(targets) = get_subsets_attr(&input.attrs)? else {
+        return Ok(quote! {});
+    };
+    subsets_for(input, &targets)
 }

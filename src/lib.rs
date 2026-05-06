@@ -5,6 +5,8 @@ pub mod metadata;
 pub use errare_derive::Display;
 #[doc(inline)]
 pub use errare_derive::Error;
+#[doc(inline)]
+pub use errare_derive::subsets;
 
 /// What kind of context is supported by errare.
 #[derive(Copy, Clone, Eq, PartialEq, Default, Debug)]

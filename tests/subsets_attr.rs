@@ -1,0 +1,80 @@
+use errare::subsets;
+
+// --- Enum: standalone #[subsets] without derive(Error) ---
+
+#[subsets(Big)]
+pub enum Small {
+    Tuple(String),
+    Named { code: u32 },
+    Unit,
+}
+
+pub enum Big {
+    Tuple(String),
+    Named { code: u32 },
+    Unit,
+    Extra,
+}
+
+#[test]
+fn standalone_enum_tuple_variant() {
+    let small = Small::Tuple("oops".to_string());
+    let big: Big = small.into();
+    assert!(matches!(big, Big::Tuple(_)));
+}
+
+#[test]
+fn standalone_enum_named_variant() {
+    let small = Small::Named { code: 42 };
+    let big: Big = small.into();
+    assert!(matches!(big, Big::Named { code: 42 }));
+}
+
+#[test]
+fn standalone_enum_unit_variant() {
+    let small = Small::Unit;
+    let big: Big = small.into();
+    assert!(matches!(big, Big::Unit));
+}
+
+// --- Struct: standalone #[subsets] ---
+
+#[subsets(Container)]
+pub struct Wrapper(pub String, pub u32);
+
+pub enum Container {
+    Wrapper(String, u32),
+    Other,
+}
+
+#[test]
+fn standalone_struct() {
+    let w = Wrapper("msg".to_string(), 7);
+    let c: Container = w.into();
+    assert!(matches!(c, Container::Wrapper(_, 7)));
+}
+
+// --- Multiple targets ---
+
+#[subsets(TargetA, TargetB)]
+pub enum Multi {
+    Foo(u32),
+}
+
+pub enum TargetA {
+    Foo(u32),
+    Bar,
+}
+
+pub enum TargetB {
+    Foo(u32),
+    Baz,
+}
+
+#[test]
+fn standalone_multiple_targets() {
+    let a: TargetA = Multi::Foo(1).into();
+    let b: TargetB = Multi::Foo(2).into();
+    assert!(matches!(a, TargetA::Foo(1)));
+    assert!(matches!(b, TargetB::Foo(2)));
+}
