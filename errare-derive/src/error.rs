@@ -1,8 +1,8 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{
-    Attribute, Data, DeriveInput, Error, Expr, Fields, FieldsNamed, FieldsUnnamed, Ident, LitInt,
-    Meta, Result, Type, punctuated::Punctuated,
+    Attribute, Data, DeriveInput, Error, Expr, Fields, FieldsNamed, FieldsUnnamed, Ident, Index,
+    LitInt, Meta, Result, Type, punctuated::Punctuated,
 };
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
@@ -119,16 +119,52 @@ fn get_ctor_attr(attrs: &[Attribute]) -> Result<Option<(&Attribute, CtorAttr)>> 
     Ok(Some((attr, ctor)))
 }
 
-fn get_from_attr(attrs: &[Attribute]) -> Result<Option<(&Attribute, Vec<FromDefault>)>> {
+struct FromAttrArgs {
+    explicit_type: Option<syn::Path>,
+    defaults: Vec<FromDefault>,
+}
+
+impl syn::parse::Parse for FromAttrArgs {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let explicit_type = if input.peek(syn::Token![@]) {
+            let _: syn::Token![@] = input.parse()?;
+            let path: syn::Path = input.parse()?;
+            if input.peek(syn::Token![,]) {
+                let _: syn::Token![,] = input.parse()?;
+            }
+            Some(path)
+        } else {
+            None
+        };
+        let defaults = if input.is_empty() {
+            vec![]
+        } else {
+            Punctuated::<FromDefault, syn::Token![,]>::parse_terminated(input)?
+                .into_iter()
+                .collect()
+        };
+        Ok(FromAttrArgs {
+            explicit_type,
+            defaults,
+        })
+    }
+}
+
+struct FromAttr<'a> {
+    attr: &'a Attribute,
+    explicit_type: Option<syn::Path>,
+    defaults: Vec<FromDefault>,
+}
+
+fn get_from_attr(attrs: &[Attribute]) -> Result<Option<FromAttr<'_>>> {
     let Some(attr) = attrs.iter().find(|a| a.path().is_ident("from")) else {
         return Ok(None);
     };
-    let defaults = match &attr.meta {
-        Meta::Path(_) => vec![],
+    let (explicit_type, defaults) = match &attr.meta {
+        Meta::Path(_) => (None, vec![]),
         Meta::List(list) => {
-            let parsed =
-                list.parse_args_with(Punctuated::<FromDefault, syn::Token![,]>::parse_terminated)?;
-            parsed.into_iter().collect()
+            let args = list.parse_args::<FromAttrArgs>()?;
+            (args.explicit_type, args.defaults)
         }
         Meta::NameValue(_) => {
             return Err(Error::new_spanned(
@@ -137,7 +173,11 @@ fn get_from_attr(attrs: &[Attribute]) -> Result<Option<(&Attribute, Vec<FromDefa
             ));
         }
     };
-    Ok(Some((attr, defaults)))
+    Ok(Some(FromAttr {
+        attr,
+        explicit_type,
+        defaults,
+    }))
 }
 
 fn to_snake_case(s: &str) -> String {
@@ -603,16 +643,102 @@ fn build_from(
     }
 }
 
+fn named_from_parts_explicit(named: &FieldsNamed, defaults: &[FromDefault]) -> Vec<TokenStream2> {
+    named
+        .named
+        .iter()
+        .map(|f| {
+            let fname = f.ident.as_ref().unwrap();
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
+                let init = apply_default(expr, &f.ty);
+                quote! { #fname: #init }
+            } else {
+                quote! { #fname: value.#fname }
+            }
+        })
+        .collect()
+}
+
+fn unnamed_from_parts_explicit(
+    unnamed: &FieldsUnnamed,
+    defaults: &[FromDefault],
+) -> Vec<TokenStream2> {
+    let mut counter = 0usize;
+    unnamed
+        .unnamed
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
+                apply_default(expr, &f.ty)
+            } else {
+                let idx = Index::from(counter);
+                counter += 1;
+                quote! { value.#idx }
+            }
+        })
+        .collect()
+}
+
+fn has_non_defaulted_fields(fields: &Fields, defaults: &[FromDefault]) -> bool {
+    match fields {
+        Fields::Unit => false,
+        Fields::Named(named) => named.named.iter().any(|f| {
+            defaults
+                .iter()
+                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+        }),
+        Fields::Unnamed(unnamed) => unnamed
+            .unnamed
+            .iter()
+            .enumerate()
+            .any(|(i, _)| defaults.iter().all(|d| d.for_index(i).is_none())),
+    }
+}
+
+fn build_from_explicit(
+    vname: Option<&Ident>,
+    fields: &Fields,
+    defaults: &[FromDefault],
+    explicit_ty: &syn::Path,
+) -> (TokenStream2, TokenStream2, TokenStream2) {
+    let prefix = match vname {
+        None => quote! { Self },
+        Some(v) => quote! { Self::#v },
+    };
+    let body = match fields {
+        Fields::Named(named) => {
+            let inits = named_from_parts_explicit(named, defaults);
+            quote! { #prefix { #(#inits),* } }
+        }
+        Fields::Unnamed(unnamed) => {
+            let exprs = unnamed_from_parts_explicit(unnamed, defaults);
+            quote! { #prefix(#(#exprs),*) }
+        }
+        Fields::Unit => prefix,
+    };
+    let param = if has_non_defaulted_fields(fields, defaults) {
+        quote! { value }
+    } else {
+        quote! { _value }
+    };
+    (quote! { #explicit_ty }, param, body)
+}
+
 fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     match &input.data {
         Data::Struct(data) => {
-            let Some((attr, defaults)) = get_from_attr(&input.attrs)? else {
+            let Some(from_attr) = get_from_attr(&input.attrs)? else {
                 return Ok(quote! {});
             };
-            let (from_ty, param, body) = build_from(None, &data.fields, &defaults, attr)?;
+            let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
+                build_from_explicit(None, &data.fields, &from_attr.defaults, ty)
+            } else {
+                build_from(None, &data.fields, &from_attr.defaults, from_attr.attr)?
+            };
             Ok(quote! {
                 impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                     fn from(#param: #from_ty) -> Self { #body }
@@ -624,13 +750,17 @@ fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
             .iter()
             .filter_map(|v| {
                 get_from_attr(&v.attrs)
-                    .map(|opt| opt.map(|(attr, defaults)| (v, attr, defaults)))
+                    .map(|opt| opt.map(|fa| (v, fa)))
                     .transpose()
             })
             .map(|r| {
-                let (v, attr, defaults) = r?;
+                let (v, from_attr) = r?;
                 let vname = &v.ident;
-                let (from_ty, param, body) = build_from(Some(vname), &v.fields, &defaults, attr)?;
+                let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
+                    build_from_explicit(Some(vname), &v.fields, &from_attr.defaults, ty)
+                } else {
+                    build_from(Some(vname), &v.fields, &from_attr.defaults, from_attr.attr)?
+                };
                 Ok(quote! {
                     impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                         fn from(#param: #from_ty) -> Self { #body }

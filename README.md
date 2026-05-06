@@ -19,7 +19,7 @@ pub enum FooError {
 - `derive(Error)`: custom derive for implementing `core::error::Error`, and related `impl`s.
 - `display` attributes and `derive(Display)`: for deriving `Display`.
 - Generates constructor functions (opt-out with `#[noctor]`).
-- Generate `From` impls using `#[from]`.
+- Generate `From` impls using `#[from]`. Sophisticated ways to inter-convert error types.
 - 'Subtyping' of enums following a `#[subsets(...)]` attribute
 
 ## Guidelines for error design

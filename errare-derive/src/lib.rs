@@ -205,6 +205,40 @@ mod error;
 /// Using `#[from]` on a unit struct or variant, or when all fields have
 /// defaults, is a compile error.
 ///
+/// ## Explicit source type (`@Type`)
+///
+/// `#[from(@SomeType)]` generates `From<SomeType>` instead of deriving the
+/// source type from the field types. Non-defaulted fields are filled from
+/// the input using field access that mirrors the output layout:
+///
+/// - **Named fields**: `value.field_name` — `SomeType` must have a field of
+///   the same name.
+/// - **Unnamed (tuple) fields**: `value.0`, `value.1`, … — `SomeType` must
+///   support positional field access (i.e. be a tuple struct). Defaulted
+///   fields are skipped in the positional counter.
+///
+/// If all fields have defaults, the input argument is named `_value` (unused);
+/// the `From` impl still accepts `SomeType` but ignores the value.
+///
+/// ```rust,ignore
+/// pub struct NamedSrc { pub msg: String, pub code: u32 }
+///
+/// #[derive(Error)]
+/// #[from(@NamedSrc)]
+/// struct MyError { msg: String, code: u32 }
+/// // generates: impl From<NamedSrc> for MyError
+/// //   { fn from(value: NamedSrc) -> Self { Self { msg: value.msg, code: value.code } } }
+///
+/// pub struct TupleSrc(pub String, pub u32);
+///
+/// #[derive(Error)]
+/// #[from(@TupleSrc, 1 = 404u32)]
+/// struct NotFound(String, u32);
+/// // field 1 is defaulted; positional counter skips it: value.0 → field 0, 404 → field 1
+/// // generates: impl From<TupleSrc> for NotFound
+/// //   { fn from(value: TupleSrc) -> Self { Self(value.0, 404) } }
+/// ```
+///
 /// # `#[subsets]` attribute
 ///
 /// Generates `From<Self>` impls for a list of target types. Currently only
