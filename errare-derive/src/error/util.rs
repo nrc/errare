@@ -4,12 +4,17 @@ use syn::{Attribute, Expr, Ident, LitInt, Result, Type};
 
 pub struct FromDefault {
     pub key: FromDefaultKey,
-    pub value: Expr,
+    pub value: FromDefaultValue,
 }
 
 pub enum FromDefaultKey {
     Named(Ident),
     Index(usize),
+}
+
+pub enum FromDefaultValue {
+    Expr(Expr),
+    FieldRef(FromDefaultKey),
 }
 
 impl syn::parse::Parse for FromDefault {
@@ -23,20 +28,51 @@ impl syn::parse::Parse for FromDefault {
             return Err(input.error("expected field name or index"));
         };
         let _: syn::Token![=] = input.parse()?;
-        let value = input.parse()?;
+        let value = if input.peek(syn::Token![@]) {
+            let _: syn::Token![@] = input.parse()?;
+            let ref_key = if input.peek(LitInt) {
+                let lit: LitInt = input.parse()?;
+                FromDefaultKey::Index(lit.base10_parse()?)
+            } else {
+                FromDefaultKey::Named(input.parse()?)
+            };
+            FromDefaultValue::FieldRef(ref_key)
+        } else {
+            FromDefaultValue::Expr(input.parse()?)
+        };
         Ok(FromDefault { key, value })
     }
 }
 
 impl FromDefault {
+    /// Returns the `Expr` value if this entry matches `name`. Used by ctor generation,
+    /// which never encounters field refs.
     pub fn for_name(&self, name: &Ident) -> Option<&Expr> {
+        match (&self.key, &self.value) {
+            (FromDefaultKey::Named(n), FromDefaultValue::Expr(e)) if n == name => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Returns the `Expr` value if this entry matches `index`. Used by ctor generation,
+    /// which never encounters field refs.
+    pub fn for_index(&self, index: usize) -> Option<&Expr> {
+        match (&self.key, &self.value) {
+            (FromDefaultKey::Index(i), FromDefaultValue::Expr(e)) if *i == index => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Returns the full value (expr or field ref) if this entry matches `name`.
+    pub fn value_for_name(&self, name: &Ident) -> Option<&FromDefaultValue> {
         match &self.key {
             FromDefaultKey::Named(n) if n == name => Some(&self.value),
             _ => None,
         }
     }
 
-    pub fn for_index(&self, index: usize) -> Option<&Expr> {
+    /// Returns the full value (expr or field ref) if this entry matches `index`.
+    pub fn value_for_index(&self, index: usize) -> Option<&FromDefaultValue> {
         match &self.key {
             FromDefaultKey::Index(i) if *i == index => Some(&self.value),
             _ => None,

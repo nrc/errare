@@ -5,7 +5,9 @@ use syn::{
     Meta, Result, Type, punctuated::Punctuated,
 };
 
-use super::util::{FromDefault, apply_default, unnamed_field_var};
+use super::util::{
+    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, unnamed_field_var,
+};
 
 struct FromAttrArgs {
     explicit_type: Option<syn::Path>,
@@ -215,24 +217,40 @@ fn build_from(
     }
 }
 
-// @Type: named fields access value.field_name; counter not needed.
+fn field_key_access(key: &FromDefaultKey) -> TokenStream2 {
+    match key {
+        FromDefaultKey::Named(n) => quote! { #n },
+        FromDefaultKey::Index(i) => {
+            let idx = Index::from(*i);
+            quote! { #idx }
+        }
+    }
+}
+
+// @Type: named fields access value.field_name, or value.b when a = @b is given.
 fn named_from_parts_explicit(named: &FieldsNamed, defaults: &[FromDefault]) -> Vec<TokenStream2> {
     named
         .named
         .iter()
         .map(|f| {
             let fname = f.ident.as_ref().unwrap();
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
-                let init = apply_default(expr, &f.ty);
-                quote! { #fname: #init }
-            } else {
-                quote! { #fname: value.#fname }
+            match defaults.iter().find_map(|d| d.value_for_name(fname)) {
+                Some(FromDefaultValue::Expr(expr)) => {
+                    let init = apply_default(expr, &f.ty);
+                    quote! { #fname: #init }
+                }
+                Some(FromDefaultValue::FieldRef(key)) => {
+                    let acc = field_key_access(key);
+                    quote! { #fname: value.#acc }
+                }
+                None => quote! { #fname: value.#fname },
             }
         })
         .collect()
 }
 
-// @Type: unnamed fields access value.0, value.1, ... skipping defaulted positions.
+// @Type: unnamed fields access value.0, value.1, ... for auto-assigned fields;
+// expr defaults and field refs are handled explicitly and don't advance the counter.
 fn unnamed_from_parts_explicit(
     unnamed: &FieldsUnnamed,
     defaults: &[FromDefault],
@@ -242,31 +260,42 @@ fn unnamed_from_parts_explicit(
         .unnamed
         .iter()
         .enumerate()
-        .map(|(i, f)| {
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
-                apply_default(expr, &f.ty)
-            } else {
-                let idx = Index::from(counter);
-                counter += 1;
-                quote! { value.#idx }
-            }
-        })
+        .map(
+            |(i, f)| match defaults.iter().find_map(|d| d.value_for_index(i)) {
+                Some(FromDefaultValue::Expr(expr)) => apply_default(expr, &f.ty),
+                Some(FromDefaultValue::FieldRef(key)) => {
+                    let acc = field_key_access(key);
+                    quote! { value.#acc }
+                }
+                None => {
+                    let idx = Index::from(counter);
+                    counter += 1;
+                    quote! { value.#idx }
+                }
+            },
+        )
         .collect()
 }
 
+// A field "reads input" unless it has an Expr default; FieldRef entries and unmapped fields
+// both read from `value`, so the parameter should be named `value` not `_value`.
 fn has_non_defaulted_fields(fields: &Fields, defaults: &[FromDefault]) -> bool {
     match fields {
         Fields::Unit => false,
         Fields::Named(named) => named.named.iter().any(|f| {
-            defaults
-                .iter()
-                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+            !matches!(
+                defaults
+                    .iter()
+                    .find_map(|d| d.value_for_name(f.ident.as_ref().unwrap())),
+                Some(FromDefaultValue::Expr(_))
+            )
         }),
-        Fields::Unnamed(unnamed) => unnamed
-            .unnamed
-            .iter()
-            .enumerate()
-            .any(|(i, _)| defaults.iter().all(|d| d.for_index(i).is_none())),
+        Fields::Unnamed(unnamed) => unnamed.unnamed.iter().enumerate().any(|(i, _)| {
+            !matches!(
+                defaults.iter().find_map(|d| d.value_for_index(i)),
+                Some(FromDefaultValue::Expr(_))
+            )
+        }),
     }
 }
 
@@ -299,6 +328,18 @@ fn build_from_explicit(
     (quote! { #explicit_ty }, param, body)
 }
 
+fn check_no_field_refs(defaults: &[FromDefault], attr: &Attribute) -> Result<()> {
+    for d in defaults {
+        if matches!(d.value, FromDefaultValue::FieldRef(_)) {
+            return Err(Error::new_spanned(
+                attr,
+                "`a = @b` field references are only valid with `#[from(@Type, ...)]`",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -311,6 +352,7 @@ pub(super) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
             let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
                 build_from_explicit(None, &data.fields, &from_attr.defaults, ty)
             } else {
+                check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
                 build_from(None, &data.fields, &from_attr.defaults, from_attr.attr)?
             };
             Ok(quote! {
@@ -333,6 +375,7 @@ pub(super) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
                 let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
                     build_from_explicit(Some(vname), &v.fields, &from_attr.defaults, ty)
                 } else {
+                    check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
                     build_from(Some(vname), &v.fields, &from_attr.defaults, from_attr.attr)?
                 };
                 Ok(quote! {

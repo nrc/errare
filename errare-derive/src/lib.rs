@@ -239,6 +239,34 @@ mod error;
 /// //   { fn from(value: TupleSrc) -> Self { Self(value.0, 404) } }
 /// ```
 ///
+/// ### Field references (`a = @b`)
+///
+/// `a = @b` maps output field `a` to input field `b`, where `b` is accessed as
+/// `value.b`. Both `a` and `b` can be a field name or a positional index.
+/// Field references are only valid inside `#[from(@Type, ...)]`.
+///
+/// Like expr defaults, field-reference-mapped output fields do not consume a
+/// slot in the positional counter; the counter advances only for fully
+/// auto-assigned (unmapped) unnamed fields.
+///
+/// ```rust,ignore
+/// pub struct AltSrc { pub author: String, pub status: u32 }
+///
+/// #[derive(Error)]
+/// #[from(@AltSrc, msg = @author, code = @status)]
+/// struct Renamed { msg: String, code: u32 }
+/// // generates: Self { msg: value.author, code: value.status }
+///
+/// pub struct Src3(String, u32, String);
+///
+/// #[derive(Error)]
+/// #[from(@Src3, 1 = @2)]
+/// struct Rearranged(String, String, u32);
+/// // field 0: value.0 (auto, counter=0)
+/// // field 1: value.2 (field ref)
+/// // field 2: value.1 (auto, counter=1)
+/// ```
+///
 /// # `#[subsets]` attribute
 ///
 /// Generates `From<Self>` impls for a list of target types. Currently only

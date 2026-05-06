@@ -251,3 +251,153 @@ fn from_explicit_all_defaulted() {
     assert_eq!(err.0, "fixed");
     assert_eq!(err.1, 42);
 }
+
+// --- a = @b field-reference syntax (only valid with @Type) ---
+
+// Source with differently-named fields
+pub struct AltSrc {
+    pub author: String,
+    pub status: u32,
+}
+
+// Named output: msg = @author redirects to a differently-named input field
+#[derive(Debug, Error)]
+#[from(@AltSrc, msg = @author, code = @status)]
+pub struct FieldRefNamed {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[test]
+fn from_field_ref_named_output() {
+    let err: FieldRefNamed = AltSrc {
+        author: "alice".to_string(),
+        status: 7,
+    }
+    .into();
+    assert_eq!(err.msg, "alice");
+    assert_eq!(err.code, 7);
+}
+
+// Named output: mix of field ref and auto (value.field_name for unmapped field)
+pub struct MixSrc {
+    pub label: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(@MixSrc, msg = @label)]
+pub struct FieldRefMixNamed {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[test]
+fn from_field_ref_mix_named_output() {
+    // msg gets value.label; code gets value.code (auto by field name)
+    let err: FieldRefMixNamed = MixSrc {
+        label: "x".to_string(),
+        code: 99,
+    }
+    .into();
+    assert_eq!(err.msg, "x");
+    assert_eq!(err.code, 99);
+}
+
+// Named output: @b with an integer index (accessing tuple-struct source by position)
+pub struct IndexedSrc(pub String, pub u32);
+
+#[derive(Debug, Error)]
+#[from(@IndexedSrc, msg = @0, code = @1)]
+pub struct FieldRefNamedFromIndex {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[test]
+fn from_field_ref_named_output_integer_b() {
+    let err: FieldRefNamedFromIndex = IndexedSrc("hello".to_string(), 5).into();
+    assert_eq!(err.msg, "hello");
+    assert_eq!(err.code, 5);
+}
+
+// Unnamed output: all fields mapped via named @b refs (source is a named struct).
+// No auto fields means no positional counter needed, so a named source works fine.
+pub struct NamedRefSrc {
+    pub x: String,
+    pub y: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(@NamedRefSrc, 0 = @x, 1 = @y)]
+pub struct AllRefFromNamed(pub String, pub u32);
+
+#[test]
+fn from_field_ref_unnamed_output_all_named_b() {
+    let err: AllRefFromNamed = NamedRefSrc {
+        x: "a".to_string(),
+        y: 9,
+    }
+    .into();
+    assert_eq!(err.0, "a");
+    assert_eq!(err.1, 9);
+}
+
+// Unnamed output: @b with integer index; auto-counter skips no slots (it's sequential)
+// output: Triple(String, u32, String); field 1 = @2 (input slot 2); fields 0,2 → value.0, value.1
+pub struct TupleSrc3(pub String, pub u32, pub String);
+
+#[derive(Debug, Error)]
+#[from(@TupleSrc3, 1 = @2)]
+pub struct FieldRefUnnamedIntB(pub String, pub String, pub u32);
+
+#[test]
+fn from_field_ref_unnamed_output_integer_b() {
+    let err: FieldRefUnnamedIntB = TupleSrc3("p".to_string(), 3, "q".to_string()).into();
+    // field 0: value.0 (counter=0)
+    assert_eq!(err.0, "p");
+    // field 1: value.2 (explicit @2)
+    assert_eq!(err.1, "q");
+    // field 2: value.1 (counter=1, sequential after field 0)
+    assert_eq!(err.2, 3);
+}
+
+// Mix of expr default and field ref in same @Type attribute
+#[derive(Debug, Error)]
+#[from(@TupleSrc3, 1 = 99u32, 2 = @2)]
+pub struct FieldRefMixUnnamed(pub String, pub u32, pub String);
+
+#[test]
+fn from_field_ref_mix_unnamed() {
+    let err: FieldRefMixUnnamed = TupleSrc3("r".to_string(), 0, "s".to_string()).into();
+    // field 0: auto → value.0 ("r")
+    assert_eq!(err.0, "r");
+    // field 1: expr default 99
+    assert_eq!(err.1, 99);
+    // field 2: @2 → value.2 ("s")
+    assert_eq!(err.2, "s");
+}
+
+// Field ref with all fields mapped: param is `value` not `_value` because we DO read from it
+pub struct AllRefSrc {
+    pub a: String,
+    pub b: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(@AllRefSrc, msg = @a, code = @b)]
+pub struct AllFieldRefs {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[test]
+fn from_all_field_refs_reads_input() {
+    let err: AllFieldRefs = AllRefSrc {
+        a: "z".to_string(),
+        b: 1,
+    }
+    .into();
+    assert_eq!(err.msg, "z");
+    assert_eq!(err.code, 1);
+}
