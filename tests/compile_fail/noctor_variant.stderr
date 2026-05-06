@@ -25,7 +25,9 @@ error[E0599]: no variant or associated item named `skipped` found for enum `Noct
 11 |     let _ = NoctorVariant::skipped();
    |                            ^^^^^^^ variant or associated item not found in `NoctorVariant`
    |
-note: if you're trying to build a new `NoctorVariant`, consider using `NoctorVariant::generated` which returns `NoctorVariant`
+note: if you're trying to build a new `NoctorVariant` consider using one of the following associated functions:
+      NoctorVariant::generated
+      NoctorVariant::generated_with_defaults
   --> tests/compile_fail/noctor_variant.rs:3:10
    |
  3 | #[derive(Error)]

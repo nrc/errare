@@ -80,6 +80,62 @@ mod error;
 /// }
 /// ```
 ///
+/// # `#[ctor]` attribute
+///
+/// Generates an additional constructor alongside the default one. Combining
+/// `#[ctor]` and `#[noctor]` on the same item is a compile error.
+///
+/// `#[ctor]` takes field defaults using the same syntax as `#[from]`:
+/// `#[ctor(field = expr)]` for named fields, `#[ctor(N = expr)]` for positional
+/// fields. Non-numeric default values are passed through [`Into`].
+///
+/// **On a struct**: generates the normal `new(all_fields)` plus
+/// `with_defaults(non_defaulted_fields)` using the specified defaults for the
+/// remaining fields.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[ctor(code = 0u32)]
+/// struct Request {
+///     msg: String,
+///     code: u32,
+/// }
+/// // generates: pub fn new(msg: impl Into<String>, code: u32) -> Self
+/// //            pub fn with_defaults(msg: impl Into<String>) -> Self  // code = 0
+/// ```
+///
+/// **On an enum variant**: generates the normal `foo(all_fields)` plus
+/// `foo_with_defaults(non_defaulted_fields)`.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// enum AppError {
+///     #[ctor(code = 0u32)]
+///     Request { msg: String, code: u32 },
+/// }
+/// // generates: pub fn request(msg: impl Into<String>, code: u32) -> Self
+/// //            pub fn request_with_defaults(msg: impl Into<String>) -> Self
+/// ```
+///
+/// **On an enum**: generates a `new` function that constructs the named variant,
+/// applying the specified defaults. The variant name must come first in the
+/// attribute, before any field defaults. Only one enum-level `#[ctor]` is allowed.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[ctor(NotFound, code = 404u32)]
+/// enum AppError {
+///     NotFound { msg: String, code: u32 },
+///     Other,
+/// }
+/// // generates: pub fn new(msg: impl Into<String>) -> Self
+/// //            (constructs AppError::NotFound { msg, code: 404 })
+/// //
+/// // per-variant constructors are still generated:
+/// // pub fn not_found(msg: impl Into<String>, code: u32) -> Self
+/// // pub fn other() -> Self
+/// ```
+///
 /// # `#[from]` attribute
 ///
 /// Generates a [`core::convert::From`] impl. Applied to a struct, it goes on the
@@ -192,7 +248,7 @@ mod error;
 ///
 /// The target type must contain every variant required; a mismatch is a
 /// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
-#[proc_macro_derive(Error, attributes(display, noctor, from, subsets))]
+#[proc_macro_derive(Error, attributes(display, noctor, ctor, from, subsets))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand(input, true)
