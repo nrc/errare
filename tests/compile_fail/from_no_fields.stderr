@@ -19,11 +19,11 @@ error: #[from] requires at least one field
 error: #[from] requires at least one field without a default
   --> tests/compile_fail/from_no_fields.rs:20:1
    |
-20 | #[from(code = 99)]
-   | ^^^^^^^^^^^^^^^^^^
+20 | #[from(.code = 99)]
+   | ^^^^^^^^^^^^^^^^^^^
 
 error: #[from] requires at least one field without a default
   --> tests/compile_fail/from_no_fields.rs:26:1
    |
-26 | #[from(0 = 99)]
-   | ^^^^^^^^^^^^^^^
+26 | #[from(.0 = 99)]
+   | ^^^^^^^^^^^^^^^^

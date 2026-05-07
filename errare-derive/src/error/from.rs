@@ -45,22 +45,11 @@ impl syn::parse::Parse for FnCallAttrArgs {
 }
 
 // Returns true if the token stream looks like a fn-call form (path + parens).
-// Returns false for the defaults/explicit-type form: empty, starts with @,
-// starts with a literal (LitInt), or starts with Ident followed by =.
+// With the new syntax, defaults always start with `.` or `@`; only fn-call starts with Ident.
 // Operates on the raw token tree to avoid consuming the stream.
 fn is_fn_call_tokens(tokens: &proc_macro2::TokenStream) -> bool {
     use proc_macro2::TokenTree;
-    let mut iter = tokens.clone().into_iter();
-    match iter.next() {
-        None => false,
-        Some(TokenTree::Punct(p)) if p.as_char() == '@' => false,
-        Some(TokenTree::Literal(_)) => false,
-        Some(TokenTree::Ident(_)) => !matches!(
-            iter.next(),
-            Some(TokenTree::Punct(p)) if p.as_char() == '='
-        ),
-        _ => true,
-    }
+    matches!(tokens.clone().into_iter().next(), Some(TokenTree::Ident(_)))
 }
 
 fn get_fn_call_from_attrs(attrs: &[Attribute]) -> Result<Vec<FnCallAttrArgs>> {
@@ -495,7 +484,7 @@ fn check_no_field_refs(defaults: &[FromDefault], attr: &Attribute) -> Result<()>
         if matches!(d.value, FromDefaultValue::FieldRef(_)) {
             return Err(Error::new_spanned(
                 attr,
-                "`a = @b` field references are only valid with `#[from(@Type, ...)]`",
+                "`a = @.b` field references are only valid with `#[from(@Type, ...)]`",
             ));
         }
     }

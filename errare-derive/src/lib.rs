@@ -86,7 +86,7 @@ mod error;
 /// `#[ctor]` and `#[noctor]` on the same item is a compile error.
 ///
 /// `#[ctor]` takes field defaults using the same syntax as `#[from]`:
-/// `#[ctor(field = expr)]` for named fields, `#[ctor(N = expr)]` for positional
+/// `#[ctor(.field = expr)]` for named fields, `#[ctor(.N = expr)]` for positional
 /// fields. Non-numeric default values are passed through [`Into`].
 ///
 /// **On a struct**: generates the normal `new(all_fields)` plus
@@ -95,13 +95,13 @@ mod error;
 ///
 /// ```rust,ignore
 /// #[derive(Error)]
-/// #[ctor(code = 0u32)]
+/// #[ctor(.code = 0u32)]
 /// struct Request {
 ///     msg: String,
 ///     code: u32,
 /// }
 /// // generates: pub fn new(msg: impl Into<String>, code: u32) -> Self
-/// //            pub fn with_defaults(msg: impl Into<String>) -> Self  // code = 0
+/// //            pub fn with_defaults(msg: impl Into<String>) -> Self  // .code = 0
 /// ```
 ///
 /// **On an enum variant**: generates the normal `foo(all_fields)` plus
@@ -110,7 +110,7 @@ mod error;
 /// ```rust,ignore
 /// #[derive(Error)]
 /// enum AppError {
-///     #[ctor(code = 0u32)]
+///     #[ctor(.code = 0u32)]
 ///     Request { msg: String, code: u32 },
 /// }
 /// // generates: pub fn request(msg: impl Into<String>, code: u32) -> Self
@@ -123,7 +123,7 @@ mod error;
 ///
 /// ```rust,ignore
 /// #[derive(Error)]
-/// #[ctor(NotFound, code = 404u32)]
+/// #[ctor(NotFound, .code = 404u32)]
 /// enum AppError {
 ///     NotFound { msg: String, code: u32 },
 ///     Other,
@@ -174,7 +174,7 @@ mod error;
 ///
 /// ## Defaults
 ///
-/// `#[from(field = expr)]` (named fields) or `#[from(N = expr)]` (positional
+/// `#[from(.field = expr)]` (named fields) or `#[from(.N = expr)]` (positional
 /// fields) supply a compile-time value for specific fields, removing them from
 /// the `From` type. Non-defaulted fields still determine the `From` type as
 /// above. At least one field must remain non-defaulted.
@@ -187,11 +187,11 @@ mod error;
 /// #[derive(Error)]
 /// enum AppError {
 ///     // From<String>; code is always 404
-///     #[from(code = 404)]
+///     #[from(.code = 404)]
 ///     NotFound { msg: String, code: u32 },
 ///
 ///     // From<u32>; label is always "unknown"
-///     #[from(0 = "unknown")]
+///     #[from(.0 = "unknown")]
 ///     Detailed(String, u32),
 /// }
 ///
@@ -232,16 +232,16 @@ mod error;
 /// pub struct TupleSrc(pub String, pub u32);
 ///
 /// #[derive(Error)]
-/// #[from(@TupleSrc, 1 = 404u32)]
+/// #[from(@TupleSrc, .1 = 404u32)]
 /// struct NotFound(String, u32);
 /// // field 1 is defaulted; positional counter skips it: value.0 → field 0, 404 → field 1
 /// // generates: impl From<TupleSrc> for NotFound
 /// //   { fn from(value: TupleSrc) -> Self { Self(value.0, 404) } }
 /// ```
 ///
-/// ### Field references (`a = @b`)
+/// ### Field references (`.a = @.b`)
 ///
-/// `a = @b` maps output field `a` to input field `b`, where `b` is accessed as
+/// `.a = @.b` maps output field `a` to input field `b`, where `b` is accessed as
 /// `value.b`. Both `a` and `b` can be a field name or a positional index.
 /// Field references are only valid inside `#[from(@Type, ...)]`.
 ///
@@ -253,14 +253,14 @@ mod error;
 /// pub struct AltSrc { pub author: String, pub status: u32 }
 ///
 /// #[derive(Error)]
-/// #[from(@AltSrc, msg = @author, code = @status)]
+/// #[from(@AltSrc, .msg = @.author, .code = @.status)]
 /// struct Renamed { msg: String, code: u32 }
 /// // generates: Self { msg: value.author, code: value.status }
 ///
 /// pub struct Src3(String, u32, String);
 ///
 /// #[derive(Error)]
-/// #[from(@Src3, 1 = @2)]
+/// #[from(@Src3, .1 = @.2)]
 /// struct Rearranged(String, String, u32);
 /// // field 0: value.0 (auto, counter=0)
 /// // field 1: value.2 (field ref)
@@ -347,7 +347,45 @@ mod error;
 ///
 /// The target type must contain every variant required; a mismatch is a
 /// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
-#[proc_macro_derive(Error, attributes(display, noctor, ctor, from, subsets))]
+///
+/// ## `#[subset_into]` per-variant control
+///
+/// Place `#[subset_into]` on an individual enum variant to override the default
+/// forwarding for that variant when generating the `From` impl.
+///
+/// - **Bare** `#[subset_into]` — same as the default: forward source fields to
+///   the identically-named target variant (with `.into()` on each field).
+/// - **Rename** `#[subset_into(OtherVariant)]` — forward source fields to a
+///   differently-named target variant (with `.into()`).
+/// - **Custom tuple** `#[subset_into(Variant(arg, ...))]` — construct the target
+///   variant with an explicit argument list.
+/// - **Custom named** `#[subset_into(Variant { field: arg, ... })]` — construct
+///   the target variant using struct-literal syntax.
+///
+/// In custom tuple and named forms, each argument is either:
+/// - A **field reference** (`.N` for positional, `.field` for named) — replaced
+///   by the corresponding bound variable from the source variant, with `.into()`
+///   applied.
+/// - A **plain expression** — emitted verbatim, without `.into()`.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[subsets(Big)]
+/// enum Small {
+///     // rename: forward fields to Renamed with .into()
+///     #[subset_into(Renamed)]
+///     Item { code: u32 },
+///
+///     // field-ref: .0 → _0.into(), 99u32 verbatim
+///     #[subset_into(WithDefault(.0, 99u32))]
+///     Value(String),
+///
+///     // named field ref: .msg → msg.into()
+///     #[subset_into(Pair(.msg, .code))]
+///     Named { msg: String, code: u32 },
+/// }
+/// ```
+#[proc_macro_derive(Error, attributes(display, noctor, ctor, from, subsets, subset_into))]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand(input, true)
@@ -447,18 +485,19 @@ pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
     let targets = parse_macro_input!(args with syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated);
     let targets: Vec<syn::Path> = targets.into_iter().collect();
 
-    let input: TokenStream2 = input.into();
-    let derive_input: DeriveInput = match syn::parse2(input.clone()) {
-        Ok(d) => d,
-        Err(e) => return e.into_compile_error().into(),
-    };
+    let mut derive_input: DeriveInput = parse_macro_input!(input);
 
     let from_impls =
         error::subsets_for(&derive_input, &targets).unwrap_or_else(syn::Error::into_compile_error);
 
+    let strip_errors = error::strip_subset_into(&mut derive_input)
+        .err()
+        .map(syn::Error::into_compile_error);
+
     quote! {
-        #input
+        #derive_input
         #from_impls
+        #strip_errors
     }
     .into()
 }

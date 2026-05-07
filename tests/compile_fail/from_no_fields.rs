@@ -17,13 +17,13 @@ pub enum EnumFrom {
 }
 
 #[derive(Debug, Error)]
-#[from(code = 99)]
+#[from(.code = 99)]
 pub struct AllDefaultsNamed {
     pub code: u32,
 }
 
 #[derive(Debug, Error)]
-#[from(0 = 99)]
+#[from(.0 = 99)]
 pub struct AllDefaultsTuple(pub u32);
 
 fn main() {}

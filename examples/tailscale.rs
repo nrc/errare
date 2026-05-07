@@ -16,14 +16,17 @@ pub mod foreign {
 mod connect {
     #[derive(errare::Error, Debug, Clone)]
     #[from(Self::io_error(@std::io::Error))]
+    #[subsets(crate::Error)]
     pub enum ConnectionError {
         #[display("internal error during connection: {0}")]
-        #[from(@crate::foreign::UrlParseError, 0 = InternalErrorKind::Url)]
-        #[from(@crate::foreign::SerdeError, 0 = InternalErrorKind::SerDe)]
-        #[from(@crate::foreign::HttpError, 0 = InternalErrorKind::Http)]
+        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
+        #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
+        #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
+        #[subset_into(Internal(.0, crate::Operation::ConnectToControlServer))]
         Internal(InternalErrorKind),
 
         #[display("Network error")]
+        #[subset_into(NetworkError(crate::Operation::ConnectToControlServer))]
         NetworkError,
     }
 
@@ -77,7 +80,7 @@ mod ping {
         #[from(@crate::foreign::HttpError)]
         HttpError,
         #[display("internal error during ping: {0}")]
-        #[from(@crate::foreign::UrlParseError, 0 = InternalErrorKind::Url)]
+        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
         InternalError(InternalErrorKind),
     }
 
@@ -100,10 +103,10 @@ mod register {
         MachineNotAuthorized(Option<Url>),
         #[display("error during registration: {0}")]
         // TODO would be nice to move these to InternalErrorKind some how
-        #[from(@crate::foreign::UrlParseError, 0 = InternalErrorKind::Url)]
-        #[from(@crate::foreign::SerdeError, 0 = InternalErrorKind::SerDe)]
-        #[from(@crate::foreign::HttpError, 0 = InternalErrorKind::Http)]
-        #[from(@core::str::Utf8Error, 0 = InternalErrorKind::Http)]
+        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
+        #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
+        #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
+        #[from(@core::str::Utf8Error, .0 =InternalErrorKind::Http)]
         Internal(InternalErrorKind),
     }
 
@@ -138,7 +141,7 @@ pub enum Error {
     ///
     /// [`Operation`] is intended to be informational, rather then inspected during handling.
     #[display("A networking error occurred in {0}")]
-    #[from(@foreign::HttpError, 0 = Operation::ConnectToControlServer)]
+    #[from(@foreign::HttpError, .0 =Operation::ConnectToControlServer)]
     NetworkError(Operation),
 
     /// An internal error that users of the library are not expected to handle.
@@ -148,20 +151,6 @@ pub enum Error {
     #[display("{0} error in {1}")]
     Internal(InternalErrorKind, Operation),
 }
-
-// TODO need to be able to mapping in subsets or something like that
-// impl From<ConnectionError> for crate::Error {
-//     fn from(e: ConnectionError) -> Self {
-//         match e {
-//             ConnectionError::Internal(k) => {
-//                 crate::Error::Internal(k.into(), crate::Operation::ConnectToControlServer)
-//             }
-//             ConnectionError::NetworkError => {
-//                 crate::Error::NetworkError(crate::Operation::ConnectToControlServer)
-//             }
-//         }
-//     }
-// }
 
 // impl From<MapStreamError> for crate::Error {
 //     fn from(e: MapStreamError) -> Self {

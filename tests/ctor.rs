@@ -3,7 +3,7 @@ use errare::Error;
 // --- Struct: #[ctor] generates new + with_defaults ---
 
 #[derive(Debug, Error)]
-#[ctor(code = 0u32)]
+#[ctor(.code = 0u32)]
 pub struct Request {
     pub msg: String,
     pub code: u32,
@@ -23,7 +23,7 @@ fn struct_with_defaults() {
 
 // Tuple struct
 #[derive(Debug, Error)]
-#[ctor(1 = 0u32)]
+#[ctor(.1 = 0u32)]
 pub struct Pair(pub String, pub u32);
 
 #[test]
@@ -42,12 +42,12 @@ fn tuple_struct_new_still_works() {
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[ctor(code = 404u32)]
+    #[ctor(.code = 404u32)]
     NotFound {
         msg: String,
         code: u32,
     },
-    #[ctor(0 = "unknown")]
+    #[ctor(.0 = "unknown")]
     Coded(String, u32),
     Plain(u32),
 }
@@ -88,7 +88,7 @@ fn non_ctor_variant_with_defaults_same_as_plain() {
 // --- Enum-level #[ctor] generates new ---
 
 #[derive(Debug, Error)]
-#[ctor(Primary, code = 0u32)]
+#[ctor(Primary, .code = 0u32)]
 pub enum StatusError {
     Primary { msg: String, code: u32 },
     Other(String),

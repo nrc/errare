@@ -1,5 +1,5 @@
-error: `a = @b` field references are only valid with `#[from(@Type, ...)]`
+error: `a = @.b` field references are only valid with `#[from(@Type, ...)]`
  --> tests/compile_fail/from_field_ref_without_type.rs:4:1
   |
-4 | #[from(code = @msg)]
-  | ^^^^^^^^^^^^^^^^^^^^
+4 | #[from(.code = @.msg)]
+  | ^^^^^^^^^^^^^^^^^^^^^^

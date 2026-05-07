@@ -2,23 +2,23 @@ use errare::Error;
 
 // defaults — partial
 #[derive(Debug, Error)]
-#[from(code = 0)]
+#[from(.code = 0)]
 pub struct PartialDefaultsNamed {
     pub msg: String,
     pub code: u32,
 }
 
 #[derive(Debug, Error)]
-#[from(1 = 99)]
+#[from(.1 = 99)]
 pub struct PartialDefaultsTuple(pub String, pub u32);
 
 #[derive(Debug, Error)]
 pub enum EnumWithDefaults {
     // default on a named field; From<String>
-    #[from(code = 404)]
+    #[from(.code = 404)]
     NotFound { msg: String, code: u32 },
     // default on a positional field; From<u32>
-    #[from(0 = "unknown")]
+    #[from(.0 = "unknown")]
     Detailed(String, u32),
 }
 
@@ -186,7 +186,7 @@ fn from_explicit_tuple_all_fields() {
 
 // Named struct with a default: code is defaulted, value.msg fills msg
 #[derive(Debug, Error)]
-#[from(@NamedSrc1, code = 404u32)]
+#[from(@NamedSrc1, .code = 404u32)]
 pub struct FromExplicitWithDefault {
     pub msg: String,
     pub code: u32,
@@ -206,7 +206,7 @@ fn from_explicit_with_default() {
 // Triple(String, u32, u32) with field 1 defaulted → value.0 → field 0, skip, value.1 → field 2
 #[derive(Debug, Error)]
 pub enum EnumExplicitTuple {
-    #[from(@TupleSrc, 1 = 99u32)]
+    #[from(@TupleSrc, .1 = 99u32)]
     Triple(String, u32, u32),
 }
 
@@ -242,7 +242,7 @@ fn from_explicit_enum_variant_named_no_defaults() {
 pub struct Ignored;
 
 #[derive(Debug, Error)]
-#[from(@Ignored, 0 = "fixed", 1 = 42u32)]
+#[from(@Ignored, .0 = "fixed", .1 = 42u32)]
 pub struct AllDefaulted(pub String, pub u32);
 
 #[test]
@@ -262,7 +262,7 @@ pub struct AltSrc {
 
 // Named output: msg = @author redirects to a differently-named input field
 #[derive(Debug, Error)]
-#[from(@AltSrc, msg = @author, code = @status)]
+#[from(@AltSrc, .msg = @.author, .code = @.status)]
 pub struct FieldRefNamed {
     pub msg: String,
     pub code: u32,
@@ -286,7 +286,7 @@ pub struct MixSrc {
 }
 
 #[derive(Debug, Error)]
-#[from(@MixSrc, msg = @label)]
+#[from(@MixSrc, .msg = @.label)]
 pub struct FieldRefMixNamed {
     pub msg: String,
     pub code: u32,
@@ -308,7 +308,7 @@ fn from_field_ref_mix_named_output() {
 pub struct IndexedSrc(pub String, pub u32);
 
 #[derive(Debug, Error)]
-#[from(@IndexedSrc, msg = @0, code = @1)]
+#[from(@IndexedSrc, .msg = @.0, .code = @.1)]
 pub struct FieldRefNamedFromIndex {
     pub msg: String,
     pub code: u32,
@@ -329,7 +329,7 @@ pub struct NamedRefSrc {
 }
 
 #[derive(Debug, Error)]
-#[from(@NamedRefSrc, 0 = @x, 1 = @y)]
+#[from(@NamedRefSrc, .0 = @.x, .1 = @.y)]
 pub struct AllRefFromNamed(pub String, pub u32);
 
 #[test]
@@ -348,7 +348,7 @@ fn from_field_ref_unnamed_output_all_named_b() {
 pub struct TupleSrc3(pub String, pub u32, pub String);
 
 #[derive(Debug, Error)]
-#[from(@TupleSrc3, 1 = @2)]
+#[from(@TupleSrc3, .1 = @.2)]
 pub struct FieldRefUnnamedIntB(pub String, pub String, pub u32);
 
 #[test]
@@ -364,7 +364,7 @@ fn from_field_ref_unnamed_output_integer_b() {
 
 // Mix of expr default and field ref in same @Type attribute
 #[derive(Debug, Error)]
-#[from(@TupleSrc3, 1 = 99u32, 2 = @2)]
+#[from(@TupleSrc3, .1 = 99u32, .2 = @.2)]
 pub struct FieldRefMixUnnamed(pub String, pub u32, pub String);
 
 #[test]
@@ -385,7 +385,7 @@ pub struct AllRefSrc {
 }
 
 #[derive(Debug, Error)]
-#[from(@AllRefSrc, msg = @a, code = @b)]
+#[from(@AllRefSrc, .msg = @.a, .code = @.b)]
 pub struct AllFieldRefs {
     pub msg: String,
     pub code: u32,
@@ -470,7 +470,7 @@ pub enum FnCallEnumTest {
 
 // Coexistence: regular defaults form + fn-call form on the same struct.
 #[derive(Debug, Error)]
-#[from(code = 0)]
+#[from(.code = 0)]
 #[from(build_fn_coexist(@u32))]
 pub struct FnCallCoexist {
     pub msg: String,

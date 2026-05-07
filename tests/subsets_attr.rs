@@ -78,3 +78,40 @@ fn standalone_multiple_targets() {
     assert!(matches!(a, TargetA::Foo(1)));
     assert!(matches!(b, TargetB::Foo(2)));
 }
+
+// subset_into on variants is stripped from the re-emitted item so it doesn't
+// cause unknown-attribute errors when using the standalone #[subsets] attribute.
+#[subsets(BigStandalone)]
+pub enum SmallStandalone {
+    #[subset_into(Foo)]
+    Foo(u32),
+    #[subset_into(Extra(99u32))]
+    Bar,
+    #[subset_into(Named { code: 7u32 })]
+    Named { code: u32 },
+}
+
+pub enum BigStandalone {
+    Foo(u32),
+    Bar,
+    Extra(u32),
+    Named { code: u32 },
+}
+
+#[test]
+fn standalone_subset_into_forward() {
+    let big: BigStandalone = SmallStandalone::Foo(9).into();
+    assert!(matches!(big, BigStandalone::Foo(9)));
+}
+
+#[test]
+fn standalone_subset_into_custom_tuple() {
+    let big: BigStandalone = SmallStandalone::Bar.into();
+    assert!(matches!(big, BigStandalone::Extra(99)));
+}
+
+#[test]
+fn standalone_subset_into_struct_syntax() {
+    let big: BigStandalone = SmallStandalone::Named { code: 3 }.into();
+    assert!(matches!(big, BigStandalone::Named { code: 7 }));
+}

@@ -16,7 +16,7 @@ struct CtorAttr {
 
 impl syn::parse::Parse for CtorAttr {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        let variant = if input.peek(Ident) && !input.peek2(syn::Token![=]) {
+        let variant = if input.peek(Ident) {
             let ident: Ident = input.parse()?;
             if input.peek(syn::Token![,]) {
                 let _: syn::Token![,] = input.parse()?;

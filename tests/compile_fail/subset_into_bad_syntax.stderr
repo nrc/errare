@@ -1,0 +1,5 @@
+error: expected `#[subset_into]` or `#[subset_into(Variant(...))]`
+ --> tests/compile_fail/subset_into_bad_syntax.rs:7:5
+  |
+7 |     #[subset_into = "bad"]
+  |     ^^^^^^^^^^^^^^^^^^^^^^

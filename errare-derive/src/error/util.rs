@@ -19,17 +19,19 @@ pub enum FromDefaultValue {
 
 impl syn::parse::Parse for FromDefault {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let _: syn::Token![.] = input.parse()?;
         let key = if input.peek(Ident) {
             FromDefaultKey::Named(input.parse()?)
         } else if input.peek(LitInt) {
             let lit: LitInt = input.parse()?;
             FromDefaultKey::Index(lit.base10_parse()?)
         } else {
-            return Err(input.error("expected field name or index"));
+            return Err(input.error("expected field name or index after `.`"));
         };
         let _: syn::Token![=] = input.parse()?;
         let value = if input.peek(syn::Token![@]) {
             let _: syn::Token![@] = input.parse()?;
+            let _: syn::Token![.] = input.parse()?;
             let ref_key = if input.peek(LitInt) {
                 let lit: LitInt = input.parse()?;
                 FromDefaultKey::Index(lit.base10_parse()?)
