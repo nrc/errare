@@ -220,3 +220,189 @@ fn subset_into_mix_ref_and_expr() {
     let t: MixTarget = MixSource::Foo("a".to_string()).into();
     assert!(matches!(t, MixTarget::Mixed(_, 99)));
 }
+
+// ── `into` VIE on `#[subsets]` ────────────────────────────────────────────────
+
+// Named struct source: `.field` → `value.field`
+#[derive(Debug, Error)]
+#[subsets(IntoNamedTarget into Wrapped(.msg, .code))]
+pub struct IntoNamedSource {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoNamedTarget {
+    Wrapped(String, u32),
+}
+
+#[test]
+fn subsets_into_struct_named_fields() {
+    let t: IntoNamedTarget = IntoNamedSource::new("hi", 42u32).into();
+    assert!(matches!(t, IntoNamedTarget::Wrapped(_, 42)));
+}
+
+// Tuple struct source: `.N` → `value.N`
+#[derive(Debug, Error)]
+#[subsets(IntoTupleTarget into Item(.0, .1))]
+pub struct IntoTupleSource(pub String, pub u32);
+
+#[derive(Debug, Error)]
+pub enum IntoTupleTarget {
+    Item(String, u32),
+}
+
+#[test]
+fn subsets_into_struct_positional_fields() {
+    let t: IntoTupleTarget = IntoTupleSource::new("hi", 42u32).into();
+    assert!(matches!(t, IntoTupleTarget::Item(_, 42)));
+}
+
+// Struct source: `@` → the whole value
+#[derive(Debug, Error)]
+#[subsets(IntoAtTarget into Contains(@))]
+pub struct IntoAtSource {
+    pub x: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoAtTarget {
+    Contains(IntoAtSource),
+}
+
+#[test]
+fn subsets_into_struct_at_whole_value() {
+    let s = IntoAtSource::new(7u32);
+    let t: IntoAtTarget = s.into();
+    if let IntoAtTarget::Contains(inner) = t {
+        assert_eq!(inner.x, 7);
+    } else {
+        panic!("wrong variant");
+    }
+}
+
+// Struct source: `@.f` is equivalent to `.f`
+#[derive(Debug, Error)]
+#[subsets(IntoAtFieldTarget into Item(@.msg))]
+pub struct IntoAtFieldSource {
+    pub msg: String,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoAtFieldTarget {
+    Item(String),
+}
+
+#[test]
+fn subsets_into_struct_at_field() {
+    let t: IntoAtFieldTarget = IntoAtFieldSource::new("hello").into();
+    if let IntoAtFieldTarget::Item(s) = t {
+        assert_eq!(s, "hello");
+    } else {
+        panic!("wrong variant");
+    }
+}
+
+// Mix of field access and plain expression
+#[derive(Debug, Error)]
+#[subsets(IntoMixTarget into Mixed(.code, 99u32))]
+pub struct IntoMixSource {
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoMixTarget {
+    Mixed(u32, u32),
+}
+
+#[test]
+fn subsets_into_struct_mix_field_and_expr() {
+    let t: IntoMixTarget = IntoMixSource::new(42u32).into();
+    assert!(matches!(t, IntoMixTarget::Mixed(42, 99)));
+}
+
+// Named VIE syntax (`Variant { field: val }`)
+#[derive(Debug, Error)]
+#[subsets(IntoNamedVIETarget into Pair { x: .msg, y: .code })]
+pub struct IntoNamedVIESource {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoNamedVIETarget {
+    Pair { x: String, y: u32 },
+}
+
+#[test]
+fn subsets_into_named_vie_syntax() {
+    let t: IntoNamedVIETarget = IntoNamedVIESource::new("hi", 5u32).into();
+    assert!(matches!(t, IntoNamedVIETarget::Pair { x: _, y: 5 }));
+}
+
+// Unit VIE (no input referenced; param name is `_value`)
+#[derive(Debug, Error)]
+#[subsets(IntoUnitVIETarget into Sentinel)]
+pub struct IntoUnitVIESource {
+    pub x: u32,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoUnitVIETarget {
+    Sentinel,
+    Other,
+}
+
+#[test]
+fn subsets_into_unit_vie() {
+    let t: IntoUnitVIETarget = IntoUnitVIESource::new(7u32).into();
+    assert!(matches!(t, IntoUnitVIETarget::Sentinel));
+}
+
+// Enum source: `@` wraps the whole enum value
+#[derive(Debug, Error)]
+#[subsets(IntoEnumAtTarget into Wrapped(@))]
+pub enum IntoEnumAtSource {
+    A(String),
+    B,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoEnumAtTarget {
+    Wrapped(IntoEnumAtSource),
+    Other,
+}
+
+#[test]
+fn subsets_into_enum_at_whole_value() {
+    let t: IntoEnumAtTarget = IntoEnumAtSource::A("hi".to_string()).into();
+    assert!(matches!(
+        t,
+        IntoEnumAtTarget::Wrapped(IntoEnumAtSource::A(_))
+    ));
+}
+
+// Multiple targets: one with `into`, one with default match-based impl
+#[derive(Debug, Error)]
+#[subsets(MixedIntoA into Wrapped(@), MixedIntoB)]
+pub enum MixedIntoSource {
+    Foo(u32),
+}
+
+#[derive(Debug, Error)]
+pub enum MixedIntoA {
+    Wrapped(MixedIntoSource),
+}
+
+#[derive(Debug, Error)]
+pub enum MixedIntoB {
+    Foo(u32),
+}
+
+#[test]
+fn subsets_into_mixed_targets() {
+    let a: MixedIntoA = MixedIntoSource::Foo(1u32).into();
+    let b: MixedIntoB = MixedIntoSource::Foo(2u32).into();
+    assert!(matches!(a, MixedIntoA::Wrapped(MixedIntoSource::Foo(1))));
+    assert!(matches!(b, MixedIntoB::Foo(2)));
+}

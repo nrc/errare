@@ -115,3 +115,18 @@ fn standalone_subset_into_struct_syntax() {
     let big: BigStandalone = SmallStandalone::Named { code: 3 }.into();
     assert!(matches!(big, BigStandalone::Named { code: 7 }));
 }
+
+// `into` VIE in standalone #[subsets]: struct source with field access
+#[subsets(StandaloneIntoTarget into Item(.0, .1))]
+pub struct StandaloneIntoSource(pub String, pub u32);
+
+pub enum StandaloneIntoTarget {
+    Item(String, u32),
+}
+
+#[test]
+fn standalone_subsets_into_struct() {
+    let s = StandaloneIntoSource("hi".to_string(), 42);
+    let t: StandaloneIntoTarget = s.into();
+    assert!(matches!(t, StandaloneIntoTarget::Item(_, 42)));
+}

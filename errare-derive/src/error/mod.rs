@@ -7,7 +7,7 @@ mod from;
 mod subsets;
 mod util;
 
-pub(crate) use subsets::{strip_subset_into, subsets_for};
+pub(crate) use subsets::{SubsetsEntry, strip_subset_into, subsets_for};
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;

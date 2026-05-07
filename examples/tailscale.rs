@@ -63,6 +63,7 @@ mod connect {
 mod map_stream {
     #[derive(errare::Error, Debug, Clone)]
     #[subsets(crate::InternalErrorKind)]
+    #[subsets(crate::Error into Internal(@, crate::Operation::MapRequest))]
     pub enum MapStreamError {
         #[display("serialization error")]
         #[from(@crate::foreign::SerdeError)]
@@ -98,15 +99,23 @@ mod register {
     use crate::foreign::Url;
 
     #[derive(errare::Error, Debug, Clone)]
+    //#[subsets(crate::Error)]
     pub enum RegistrationError {
         #[display("machine was not authorized by control to join tailnet")]
+        // TODO match patterns
+        // #[subset_into(
+        //     Some(u) => MachineNotAuthorized(u),
+        //     None => Internal(crate::InternalErrorKind::MachineAuthorization, crate::Operation::Registration),
+        // )]
         MachineNotAuthorized(Option<Url>),
+
         #[display("error during registration: {0}")]
         // TODO would be nice to move these to InternalErrorKind some how
         #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
         #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
         #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
         #[from(@core::str::Utf8Error, .0 =InternalErrorKind::Http)]
+        //#[subset_into(Internal(.0, crate::Operation::Registration))]
         Internal(InternalErrorKind),
     }
 
@@ -123,6 +132,8 @@ mod register {
         Http,
     }
 }
+
+pub use ping::PingError;
 
 /// An error which occured while connecting to the control server or control plane.
 #[derive(errare::Error, Debug, Clone)]
@@ -151,40 +162,6 @@ pub enum Error {
     #[display("{0} error in {1}")]
     Internal(InternalErrorKind, Operation),
 }
-
-// impl From<MapStreamError> for crate::Error {
-//     fn from(e: MapStreamError) -> Self {
-//         match e {
-//             MapStreamError::SerDe => crate::Error::Internal(
-//                 crate::InternalErrorKind::SerDe,
-//                 crate::Operation::MapRequest,
-//             ),
-//             MapStreamError::Http => {
-//                 crate::Error::Internal(crate::InternalErrorKind::Http, crate::Operation::MapRequest)
-//             }
-//         }
-//     }
-// }
-
-// impl From<RegistrationError> for crate::Error {
-//     fn from(e: RegistrationError) -> Self {
-//         match e {
-//             RegistrationError::MachineNotAuthorized(Some(u)) => {
-//                 crate::Error::MachineNotAuthorized(u)
-//             }
-//             RegistrationError::MachineNotAuthorized(None) => crate::Error::Internal(
-//                 crate::InternalErrorKind::MachineAuthorization,
-//                 crate::Operation::Registration,
-//             ),
-//             RegistrationError::Internal(k) => {
-//                 crate::Error::Internal(k.into(), crate::Operation::Registration)
-//             }
-//             RegistrationError::NetworkError => {
-//                 crate::Error::NetworkError(crate::Operation::Registration)
-//             }
-//         }
-//     }
-// }
 
 impl Error {
     pub fn io_error(err: std::io::Error, op: Operation) -> Self {

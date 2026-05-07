@@ -1,0 +1,5 @@
+error: `.field` access in `into` is only valid when the source is a struct; use `@` to pass the whole enum value
+ --> tests/compile_fail/subsets_field_access_on_enum.rs:4:32
+  |
+4 | #[subsets(Target into Wrapped(.0))]
+  |                                ^

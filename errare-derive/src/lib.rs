@@ -348,6 +348,40 @@ mod error;
 /// The target type must contain every variant required; a mismatch is a
 /// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
 ///
+/// ## `into` variant instantiation expression
+///
+/// Each target may optionally be followed by `into VIE` to generate a `From`
+/// impl whose body is a single expression rather than a `match`. When `into`
+/// is used, any `#[subset_into]` attrs on the source variants are ignored.
+///
+/// The variant instantiation expression (VIE) has the same three forms as
+/// `#[subset_into]`: `Variant`, `Variant(args...)`, or
+/// `Variant { field: val, ... }`. Args may be:
+///
+/// - **`@`** — replaced by the input (`value`); valid for both struct and
+///   enum sources.
+/// - **`.f` or `@.f`** — replaced by `value.f` (field access); valid for
+///   struct sources only.
+/// - A **plain expression** — emitted verbatim.
+///
+/// ```rust,ignore
+/// #[derive(Error)]
+/// #[subsets(Outer into Wrapped(.msg, .code))]
+/// struct Inner { msg: String, code: u32 }
+///
+/// enum Outer { Wrapped(String, u32) }
+/// // generates: impl From<Inner> for Outer {
+/// //   fn from(value: Inner) -> Self { Outer::Wrapped(value.msg, value.code) }
+/// // }
+///
+/// // Enum source — use @ to pass the whole value:
+/// #[derive(Error)]
+/// #[subsets(Box_ into Boxed(@), Direct)]
+/// enum Source { A(String), B }
+/// enum Box_ { Boxed(Source) }
+/// enum Direct { A(String), B }
+/// ```
+///
 /// ## `#[subset_into]` per-variant control
 ///
 /// Place `#[subset_into]` on an individual enum variant to override the default
@@ -482,13 +516,13 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
-    let targets = parse_macro_input!(args with syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated);
-    let targets: Vec<syn::Path> = targets.into_iter().collect();
+    let entries = parse_macro_input!(args with syn::punctuated::Punctuated::<error::SubsetsEntry, syn::Token![,]>::parse_terminated);
+    let entries: Vec<error::SubsetsEntry> = entries.into_iter().collect();
 
     let mut derive_input: DeriveInput = parse_macro_input!(input);
 
     let from_impls =
-        error::subsets_for(&derive_input, &targets).unwrap_or_else(syn::Error::into_compile_error);
+        error::subsets_for(&derive_input, &entries).unwrap_or_else(syn::Error::into_compile_error);
 
     let strip_errors = error::strip_subset_into(&mut derive_input)
         .err()

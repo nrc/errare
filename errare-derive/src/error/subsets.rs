@@ -1,10 +1,209 @@
-use proc_macro2::TokenStream as TokenStream2;
+use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 use syn::{
-    Data, DeriveInput, Error, Expr, Fields, Ident, LitInt, Meta, Result, punctuated::Punctuated,
+    Data, DeriveInput, Error, Expr, Fields, Ident, Index, LitInt, Meta, Result,
+    punctuated::Punctuated,
 };
 
 use super::util::{FromDefaultKey, unnamed_field_var};
+
+mod kw {
+    syn::custom_keyword!(into);
+}
+
+// ── IntoVIE types (for `#[subsets(Target into VIE)]`) ────────────────────────
+
+/// An argument in an `into` variant instantiation expression.
+///
+/// - `@` → `value` (the whole input); valid for both struct and enum sources.
+/// - `@.f` or `.f` → `value.f` (field access); valid for struct sources only.
+/// - anything else → verbatim expression.
+pub(crate) enum IntoVIEArg {
+    InputValue,
+    FieldAccess(FromDefaultKey, Span),
+    Expr(Expr),
+}
+
+impl syn::parse::Parse for IntoVIEArg {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        if input.peek(syn::Token![@]) {
+            let _: syn::Token![@] = input.parse()?;
+            if input.peek(syn::Token![.]) {
+                let _: syn::Token![.] = input.parse()?;
+                let (key, span) = parse_key_with_span(input)?;
+                Ok(IntoVIEArg::FieldAccess(key, span))
+            } else {
+                Ok(IntoVIEArg::InputValue)
+            }
+        } else if input.peek(syn::Token![.]) {
+            let _: syn::Token![.] = input.parse()?;
+            let (key, span) = parse_key_with_span(input)?;
+            Ok(IntoVIEArg::FieldAccess(key, span))
+        } else {
+            Ok(IntoVIEArg::Expr(input.parse()?))
+        }
+    }
+}
+
+fn parse_key_with_span(input: syn::parse::ParseStream) -> Result<(FromDefaultKey, Span)> {
+    if input.peek(LitInt) {
+        let lit: LitInt = input.parse()?;
+        let span = lit.span();
+        Ok((FromDefaultKey::Index(lit.base10_parse()?), span))
+    } else {
+        let name: Ident = input.parse()?;
+        let span = name.span();
+        Ok((FromDefaultKey::Named(name), span))
+    }
+}
+
+enum IntoVIEFields {
+    Unit,
+    Tuple(Vec<IntoVIEArg>),
+    Named(Vec<(Ident, IntoVIEArg)>),
+}
+
+struct IntoVIENamedField {
+    name: Ident,
+    value: IntoVIEArg,
+}
+
+impl syn::parse::Parse for IntoVIENamedField {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let name: Ident = input.parse()?;
+        let _: syn::Token![:] = input.parse()?;
+        let value: IntoVIEArg = input.parse()?;
+        Ok(IntoVIENamedField { name, value })
+    }
+}
+
+struct IntoVIE {
+    variant: Ident,
+    fields: IntoVIEFields,
+}
+
+impl syn::parse::Parse for IntoVIE {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let variant: Ident = input.parse()?;
+        let fields = if input.peek(syn::token::Paren) {
+            let inner;
+            syn::parenthesized!(inner in input);
+            let args = Punctuated::<IntoVIEArg, syn::Token![,]>::parse_terminated(&inner)?
+                .into_iter()
+                .collect();
+            IntoVIEFields::Tuple(args)
+        } else if input.peek(syn::token::Brace) {
+            let inner;
+            syn::braced!(inner in input);
+            let named = Punctuated::<IntoVIENamedField, syn::Token![,]>::parse_terminated(&inner)?
+                .into_iter()
+                .map(|f| (f.name, f.value))
+                .collect();
+            IntoVIEFields::Named(named)
+        } else {
+            IntoVIEFields::Unit
+        };
+        Ok(IntoVIE { variant, fields })
+    }
+}
+
+fn vie_uses_input(vie: &IntoVIE) -> bool {
+    let uses = |a: &IntoVIEArg| !matches!(a, IntoVIEArg::Expr(_));
+    match &vie.fields {
+        IntoVIEFields::Unit => false,
+        IntoVIEFields::Tuple(args) => args.iter().any(uses),
+        IntoVIEFields::Named(fields) => fields.iter().any(|(_, v)| uses(v)),
+    }
+}
+
+fn emit_into_vie_arg(arg: &IntoVIEArg, is_struct: bool) -> Result<TokenStream2> {
+    match arg {
+        IntoVIEArg::InputValue => Ok(quote! { value }),
+        IntoVIEArg::FieldAccess(key, span) => {
+            if !is_struct {
+                return Err(Error::new(
+                    *span,
+                    "`.field` access in `into` is only valid when the source is a struct; \
+                     use `@` to pass the whole enum value",
+                ));
+            }
+            Ok(match key {
+                FromDefaultKey::Named(name) => quote! { value.#name },
+                FromDefaultKey::Index(i) => {
+                    let idx = Index::from(*i);
+                    quote! { value.#idx }
+                }
+            })
+        }
+        IntoVIEArg::Expr(expr) => Ok(quote! { #expr }),
+    }
+}
+
+fn subsets_from_into_vie(
+    input: &DeriveInput,
+    target: &syn::Path,
+    vie: &IntoVIE,
+) -> Result<TokenStream2> {
+    let name = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let is_struct = matches!(input.data, Data::Struct(_));
+    let vname = &vie.variant;
+    let param = if vie_uses_input(vie) {
+        quote! { value }
+    } else {
+        quote! { _value }
+    };
+
+    let construct = match &vie.fields {
+        IntoVIEFields::Unit => quote! { #target::#vname },
+        IntoVIEFields::Tuple(args) => {
+            let emitted: Result<Vec<_>> = args
+                .iter()
+                .map(|a| emit_into_vie_arg(a, is_struct))
+                .collect();
+            let emitted = emitted?;
+            quote! { #target::#vname(#(#emitted),*) }
+        }
+        IntoVIEFields::Named(fields) => {
+            let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
+            let emitted: Result<Vec<_>> = fields
+                .iter()
+                .map(|(_, v)| emit_into_vie_arg(v, is_struct))
+                .collect();
+            let emitted = emitted?;
+            quote! { #target::#vname { #(#names: #emitted),* } }
+        }
+    };
+
+    Ok(quote! {
+        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
+            fn from(#param: #name #ty_generics) -> Self {
+                #construct
+            }
+        }
+    })
+}
+
+// ── SubsetsEntry ──────────────────────────────────────────────────────────────
+
+/// One entry in `#[subsets(TypeA into VIE, TypeB, ...)]`.
+pub(crate) struct SubsetsEntry {
+    pub(crate) target: syn::Path,
+    into_vie: Option<IntoVIE>,
+}
+
+impl syn::parse::Parse for SubsetsEntry {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let target: syn::Path = input.parse()?;
+        let into_vie = if input.peek(kw::into) {
+            let _: kw::into = input.parse()?;
+            Some(input.parse::<IntoVIE>()?)
+        } else {
+            None
+        };
+        Ok(SubsetsEntry { target, into_vie })
+    }
+}
 
 // ── subset_into attribute ─────────────────────────────────────────────────────
 
@@ -209,15 +408,15 @@ pub(crate) fn strip_subset_into(input: &mut DeriveInput) -> Result<()> {
 
 // ── subsets attribute ─────────────────────────────────────────────────────────
 
-fn get_subsets_attr(attrs: &[syn::Attribute]) -> Result<Option<Vec<syn::Path>>> {
+fn get_subsets_attr(attrs: &[syn::Attribute]) -> Result<Option<Vec<SubsetsEntry>>> {
     let Some(attr) = attrs.iter().find(|a| a.path().is_ident("subsets")) else {
         return Ok(None);
     };
     match &attr.meta {
         Meta::List(list) => {
-            let paths =
-                list.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)?;
-            Ok(Some(paths.into_iter().collect()))
+            let entries =
+                list.parse_args_with(Punctuated::<SubsetsEntry, syn::Token![,]>::parse_terminated)?;
+            Ok(Some(entries.into_iter().collect()))
         }
         _ => Err(Error::new_spanned(
             attr,
@@ -226,101 +425,109 @@ fn get_subsets_attr(attrs: &[syn::Attribute]) -> Result<Option<Vec<syn::Path>>> 
     }
 }
 
-pub(crate) fn subsets_for(input: &DeriveInput, targets: &[syn::Path]) -> Result<TokenStream2> {
+pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    match &input.data {
-        Data::Enum(data) => targets
-            .iter()
-            .map(|target| {
-                let arms: Result<Vec<TokenStream2>> = data
-                    .variants
-                    .iter()
-                    .map(|v| {
-                        let vname = &v.ident;
-                        let arm = match get_subset_into(&v.attrs)? {
-                            Some(si) => subset_into_arm(name, target, vname, &v.fields, &si),
-                            None => match &v.fields {
-                                Fields::Named(named) => {
-                                    let field_names: Vec<_> = named
-                                        .named
-                                        .iter()
-                                        .map(|f| f.ident.as_ref().unwrap())
-                                        .collect();
-                                    quote! {
-                                        #name::#vname { #(#field_names),* } => #target::#vname { #(#field_names),* }
-                                    }
-                                }
-                                Fields::Unnamed(unnamed) => {
-                                    let vars: Vec<_> =
-                                        (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
-                                    quote! {
-                                        #name::#vname(#(#vars),*) => #target::#vname(#(#vars),*)
-                                    }
-                                }
-                                Fields::Unit => quote! {
-                                    #name::#vname => #target::#vname
-                                },
-                            },
-                        };
-                        Ok(arm)
-                    })
-                    .collect();
-                let arms = arms?;
+    entries
+        .iter()
+        .map(|entry| {
+            let target = &entry.target;
 
-                Ok(quote! {
-                    impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
-                        fn from(value: #name #ty_generics) -> Self {
-                            match value {
-                                #(#arms,)*
+            if let Some(vie) = &entry.into_vie {
+                return subsets_from_into_vie(input, target, vie);
+            }
+
+            match &input.data {
+                Data::Enum(data) => {
+                    let arms: Result<Vec<TokenStream2>> = data
+                        .variants
+                        .iter()
+                        .map(|v| {
+                            let vname = &v.ident;
+                            let arm = match get_subset_into(&v.attrs)? {
+                                Some(si) => {
+                                    subset_into_arm(name, target, vname, &v.fields, &si)
+                                }
+                                None => match &v.fields {
+                                    Fields::Named(named) => {
+                                        let field_names: Vec<_> = named
+                                            .named
+                                            .iter()
+                                            .map(|f| f.ident.as_ref().unwrap())
+                                            .collect();
+                                        quote! {
+                                            #name::#vname { #(#field_names),* } => #target::#vname { #(#field_names),* }
+                                        }
+                                    }
+                                    Fields::Unnamed(unnamed) => {
+                                        let vars: Vec<_> = (0..unnamed.unnamed.len())
+                                            .map(unnamed_field_var)
+                                            .collect();
+                                        quote! {
+                                            #name::#vname(#(#vars),*) => #target::#vname(#(#vars),*)
+                                        }
+                                    }
+                                    Fields::Unit => quote! {
+                                        #name::#vname => #target::#vname
+                                    },
+                                },
+                            };
+                            Ok(arm)
+                        })
+                        .collect();
+                    let arms = arms?;
+
+                    Ok(quote! {
+                        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
+                            fn from(value: #name #ty_generics) -> Self {
+                                match value {
+                                    #(#arms,)*
+                                }
                             }
                         }
-                    }
-                })
-            })
-            .collect(),
-        Data::Struct(data) => targets
-            .iter()
-            .map(|target| {
-                let field_exprs: Vec<TokenStream2> = match &data.fields {
-                    Fields::Named(named) => named
-                        .named
-                        .iter()
-                        .map(|f| {
-                            let fname = f.ident.as_ref().unwrap();
-                            quote! { value.#fname }
-                        })
-                        .collect(),
-                    Fields::Unnamed(unnamed) => (0..unnamed.unnamed.len())
-                        .map(|i| {
-                            let idx = syn::Index::from(i);
-                            quote! { value.#idx }
-                        })
-                        .collect(),
-                    Fields::Unit => vec![],
-                };
-                let body = if field_exprs.is_empty() {
-                    quote! { Self::#name }
-                } else {
-                    quote! { Self::#name(#(#field_exprs),*) }
-                };
-                Ok(quote! {
-                    impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
-                        fn from(value: #name #ty_generics) -> Self {
-                            #body
+                    })
+                }
+                Data::Struct(data) => {
+                    let field_exprs: Vec<TokenStream2> = match &data.fields {
+                        Fields::Named(named) => named
+                            .named
+                            .iter()
+                            .map(|f| {
+                                let fname = f.ident.as_ref().unwrap();
+                                quote! { value.#fname }
+                            })
+                            .collect(),
+                        Fields::Unnamed(unnamed) => (0..unnamed.unnamed.len())
+                            .map(|i| {
+                                let idx = syn::Index::from(i);
+                                quote! { value.#idx }
+                            })
+                            .collect(),
+                        Fields::Unit => vec![],
+                    };
+                    let body = if field_exprs.is_empty() {
+                        quote! { Self::#name }
+                    } else {
+                        quote! { Self::#name(#(#field_exprs),*) }
+                    };
+                    Ok(quote! {
+                        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
+                            fn from(value: #name #ty_generics) -> Self {
+                                #body
+                            }
                         }
-                    }
-                })
-            })
-            .collect(),
-        Data::Union(_) => unreachable!("subsets cannot be derived for unions"),
-    }
+                    })
+                }
+                Data::Union(_) => unreachable!("subsets cannot be derived for unions"),
+            }
+        })
+        .collect()
 }
 
 pub(super) fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
-    let Some(targets) = get_subsets_attr(&input.attrs)? else {
+    let Some(entries) = get_subsets_attr(&input.attrs)? else {
         return Ok(quote! {});
     };
-    subsets_for(input, &targets)
+    subsets_for(input, &entries)
 }
