@@ -283,10 +283,12 @@ impl syn::parse::Parse for NamedField {
 
 impl syn::parse::Parse for SubsetIntoTarget {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        // Detect pattern-match mode: a leading Pat followed by `=>` at the top level.
+        // Detect pattern-match mode: a leading Pat (possibly OR'd with `|`) followed by `=>`.
         // `=>` never appears in the old VIE syntax, so this is unambiguous.
+        // Use parse_multi_with_leading_vert to match what PatternArm parsing does, so that
+        // OR patterns like `0 | 1 => Arm()` are correctly detected.
         let fork = input.fork();
-        if Pat::parse_single(&fork).is_ok() && fork.peek(syn::Token![=>]) {
+        if Pat::parse_multi_with_leading_vert(&fork).is_ok() && fork.peek(syn::Token![=>]) {
             let arms = Punctuated::<PatternArm, syn::Token![,]>::parse_terminated(input)?;
             return Ok(SubsetIntoTarget::PatternMatch(arms.into_iter().collect()));
         }

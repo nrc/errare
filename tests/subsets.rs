@@ -274,11 +274,8 @@ pub enum IntoAtTarget {
 fn subsets_into_struct_at_whole_value() {
     let s = IntoAtSource::new(7u32);
     let t: IntoAtTarget = s.into();
-    if let IntoAtTarget::Contains(inner) = t {
-        assert_eq!(inner.x, 7);
-    } else {
-        panic!("wrong variant");
-    }
+    let IntoAtTarget::Contains(inner) = t;
+    assert_eq!(inner.x, 7);
 }
 
 // Struct source: `@.f` is equivalent to `.f`
@@ -296,11 +293,8 @@ pub enum IntoAtFieldTarget {
 #[test]
 fn subsets_into_struct_at_field() {
     let t: IntoAtFieldTarget = IntoAtFieldSource::new("hello").into();
-    if let IntoAtFieldTarget::Item(s) = t {
-        assert_eq!(s, "hello");
-    } else {
-        panic!("wrong variant");
-    }
+    let IntoAtFieldTarget::Item(s) = t;
+    assert_eq!(s, "hello");
 }
 
 // Mix of field access and plain expression
@@ -407,6 +401,126 @@ fn subsets_into_mixed_targets() {
     assert!(matches!(b, MixedIntoB::Foo(2)));
 }
 
+// Default path: multiple fields in a tuple variant — confirm all field values forwarded.
+#[derive(Debug, Error)]
+#[subsets(MultiUnnamedTarget)]
+pub enum MultiUnnamedSource {
+    Both(String, u32),
+}
+
+#[derive(Debug, Error)]
+pub enum MultiUnnamedTarget {
+    Both(String, u32),
+    Other,
+}
+
+#[test]
+fn subset_default_multi_unnamed_fields() {
+    let t: MultiUnnamedTarget = MultiUnnamedSource::Both("hi".to_string(), 99).into();
+    assert!(matches!(&t, MultiUnnamedTarget::Both(s, 99) if s == "hi"));
+}
+
+// Default path: multiple named fields — confirm all field values forwarded.
+#[derive(Debug, Error)]
+#[subsets(MultiNamedTarget)]
+pub enum MultiNamedSource {
+    Pair { label: String, count: u32 },
+}
+
+#[derive(Debug, Error)]
+pub enum MultiNamedTarget {
+    Pair { label: String, count: u32 },
+    Other,
+}
+
+#[test]
+fn subset_default_multi_named_fields() {
+    let t: MultiNamedTarget = MultiNamedSource::Pair {
+        label: "x".to_string(),
+        count: 5,
+    }
+    .into();
+    assert!(matches!(&t, MultiNamedTarget::Pair { label, count: 5 } if label == "x"));
+}
+
+// Custom named `#[subset_into(Variant { field: expr })]` form.
+#[derive(Debug, Error)]
+#[subsets(NamedFormTarget)]
+pub enum NamedFormSource {
+    #[subset_into(Built { label: .msg, value: .code })]
+    Item { msg: String, code: u32 },
+}
+
+#[derive(Debug, Error)]
+pub enum NamedFormTarget {
+    Built { label: String, value: u32 },
+}
+
+#[test]
+fn subset_into_custom_named_form() {
+    let t: NamedFormTarget = NamedFormSource::Item {
+        msg: "hello".to_string(),
+        code: 7,
+    }
+    .into();
+    assert!(matches!(&t, NamedFormTarget::Built { label, value: 7 } if label == "hello"));
+}
+
+// Mix: some variants annotated with #[subset_into], some using the default path.
+#[derive(Debug, Error)]
+#[subsets(PartialOverrideTarget)]
+pub enum PartialOverrideSource {
+    #[subset_into(Renamed)]
+    Original(String),
+    Passthrough(u32),
+}
+
+#[derive(Debug, Error)]
+pub enum PartialOverrideTarget {
+    Renamed(String),
+    Passthrough(u32),
+    Other,
+}
+
+#[test]
+fn subset_partial_override_annotated_variant() {
+    let t: PartialOverrideTarget = PartialOverrideSource::Original("hi".to_string()).into();
+    assert!(matches!(t, PartialOverrideTarget::Renamed(_)));
+}
+
+#[test]
+fn subset_partial_override_default_variant() {
+    let t: PartialOverrideTarget = PartialOverrideSource::Passthrough(42).into();
+    assert!(matches!(t, PartialOverrideTarget::Passthrough(42)));
+}
+
+// `into` VIE on an enum source (unit VIE — no fields referenced).
+#[derive(Debug, Error)]
+#[subsets(IntoEnumUnitTarget into Sentinel)]
+pub enum IntoEnumUnitSource {
+    A(String),
+    B,
+}
+
+#[derive(Debug, Error)]
+pub enum IntoEnumUnitTarget {
+    Sentinel,
+    Other,
+}
+
+#[test]
+fn subsets_into_enum_unit_vie() {
+    let t: IntoEnumUnitTarget = IntoEnumUnitSource::A("hi".to_string()).into();
+    assert!(matches!(t, IntoEnumUnitTarget::Sentinel));
+}
+
+// Second variant for the enum `@` whole-value test.
+#[test]
+fn subsets_into_enum_at_second_variant() {
+    let t: IntoEnumAtTarget = IntoEnumAtSource::B.into();
+    assert!(matches!(t, IntoEnumAtTarget::Wrapped(IntoEnumAtSource::B)));
+}
+
 // `#[subset_into(Pat => Variant(args))]` pattern-match form
 #[derive(Debug, Error)]
 #[subsets(PatMatchTarget)]
@@ -440,4 +554,69 @@ fn subset_into_pattern_match_none() {
 fn subset_into_pattern_match_plain() {
     let t: PatMatchTarget = PatMatchSource::Plain(3).into();
     assert!(matches!(t, PatMatchTarget::Other(3)));
+}
+
+// Pattern-match with a wildcard: bound variable not needed on the RHS.
+#[derive(Debug, Error)]
+#[subsets(WildcardPatTarget)]
+pub enum WildcardPatSource {
+    #[subset_into(_ => Ignored())]
+    Dropped(String),
+}
+
+#[derive(Debug, Error)]
+pub enum WildcardPatTarget {
+    Ignored(),
+    Other,
+}
+
+#[test]
+fn subset_into_pattern_wildcard() {
+    let t: WildcardPatTarget = WildcardPatSource::Dropped("anything".to_string()).into();
+    assert!(matches!(t, WildcardPatTarget::Ignored()));
+}
+
+// Pattern-match with an OR pattern (`0 | 1` is one pattern, not two arms).
+#[derive(Debug, Error)]
+#[subsets(OrPatTarget)]
+pub enum OrPatSource {
+    #[subset_into(0 | 1 => Small(), _ => Large())]
+    Num(u32),
+}
+
+#[derive(Debug, Error)]
+pub enum OrPatTarget {
+    Small(),
+    Large(),
+}
+
+#[test]
+fn subset_into_pattern_or() {
+    let t: OrPatTarget = OrPatSource::Num(1).into();
+    assert!(matches!(t, OrPatTarget::Small()));
+}
+
+#[test]
+fn subset_into_pattern_or_fallthrough() {
+    let t: OrPatTarget = OrPatSource::Num(99).into();
+    assert!(matches!(t, OrPatTarget::Large()));
+}
+
+// Pattern-match with a complex expression in the RHS argument (not just identity).
+#[derive(Debug, Error)]
+#[subsets(ComplexExprTarget)]
+pub enum ComplexExprSource {
+    #[subset_into(x => Doubled(x * 2))]
+    Num(u32),
+}
+
+#[derive(Debug, Error)]
+pub enum ComplexExprTarget {
+    Doubled(u32),
+}
+
+#[test]
+fn subset_into_pattern_complex_rhs_expr() {
+    let t: ComplexExprTarget = ComplexExprSource::Num(5).into();
+    assert!(matches!(t, ComplexExprTarget::Doubled(10)));
 }

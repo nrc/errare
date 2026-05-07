@@ -88,7 +88,7 @@ pub enum SmallStandalone {
     #[subset_into(Extra(99u32))]
     Bar,
     #[subset_into(Named { code: 7u32 })]
-    Named { code: u32 },
+    Named { _code: u32 },
 }
 
 pub enum BigStandalone {
@@ -112,7 +112,7 @@ fn standalone_subset_into_custom_tuple() {
 
 #[test]
 fn standalone_subset_into_struct_syntax() {
-    let big: BigStandalone = SmallStandalone::Named { code: 3 }.into();
+    let big: BigStandalone = SmallStandalone::Named { _code: 3 }.into();
     assert!(matches!(big, BigStandalone::Named { code: 7 }));
 }
 
@@ -129,4 +129,48 @@ fn standalone_subsets_into_struct() {
     let s = StandaloneIntoSource("hi".to_string(), 42);
     let t: StandaloneIntoTarget = s.into();
     assert!(matches!(t, StandaloneIntoTarget::Item(_, 42)));
+}
+
+// `into` VIE in standalone #[subsets]: enum source with `@` whole value
+#[subsets(StandaloneEnumIntoTarget into Boxed(@))]
+pub enum StandaloneEnumIntoSource {
+    Foo(u32),
+    Bar,
+}
+
+pub enum StandaloneEnumIntoTarget {
+    Boxed(StandaloneEnumIntoSource),
+}
+
+#[test]
+fn standalone_subsets_into_enum_at() {
+    let t: StandaloneEnumIntoTarget = StandaloneEnumIntoSource::Bar.into();
+    assert!(matches!(
+        t,
+        StandaloneEnumIntoTarget::Boxed(StandaloneEnumIntoSource::Bar)
+    ));
+}
+
+// Pattern-match form in standalone #[subsets] (strip_subset_into must handle this syntax).
+#[subsets(StandalonePatMatchTarget)]
+pub enum StandalonePatMatchSource {
+    #[subset_into(Some(x) => Present(x), None => Absent())]
+    Wrapped(Option<u32>),
+}
+
+pub enum StandalonePatMatchTarget {
+    Present(u32),
+    Absent(),
+}
+
+#[test]
+fn standalone_pattern_match_some() {
+    let t: StandalonePatMatchTarget = StandalonePatMatchSource::Wrapped(Some(42)).into();
+    assert!(matches!(t, StandalonePatMatchTarget::Present(42)));
+}
+
+#[test]
+fn standalone_pattern_match_none() {
+    let t: StandalonePatMatchTarget = StandalonePatMatchSource::Wrapped(None).into();
+    assert!(matches!(t, StandalonePatMatchTarget::Absent()));
 }
