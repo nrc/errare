@@ -484,6 +484,40 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Derives [`core::convert::From`] impls for a struct or enum.
+///
+/// This is the standalone form of the `#[from]` helper attribute that is also
+/// available on [`derive(Error)`]. Use it when you need `From` impls but do not
+/// want the full `derive(Error)` derivation.
+///
+/// All forms of `#[from]` are supported — bare, defaults, explicit source type,
+/// field references, and the function-call form. The rules are identical to those
+/// documented under the `#[from]` attribute section of [`derive(Error)`].
+///
+/// ```rust,ignore
+/// use errare::From;
+///
+/// #[derive(From)]
+/// #[from]
+/// struct Wrapper(String);
+/// // generates: impl From<String> for Wrapper
+///
+/// #[derive(From)]
+/// pub enum MyEnum {
+///     #[from]
+///     Str(String),
+///     #[from(.code = 0)]
+///     WithDefault { msg: String, code: u32 },
+/// }
+/// ```
+#[proc_macro_derive(From, attributes(from))]
+pub fn derive_from(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    error::from_impls(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Generates [`From`] impls for a list of target types without deriving [`Error`].
 ///
 /// This is the standalone form of the `#[subsets(...)]` helper attribute on

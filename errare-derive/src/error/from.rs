@@ -491,7 +491,7 @@ fn check_no_field_refs(defaults: &[FromDefault], attr: &Attribute) -> Result<()>
     Ok(())
 }
 
-pub(super) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
+pub(crate) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 

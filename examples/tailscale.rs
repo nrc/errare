@@ -109,25 +109,25 @@ mod register {
         MachineNotAuthorized(Option<Url>),
 
         #[display("error during registration: {0}")]
-        // TODO would be nice to move these to InternalErrorKind some how
-        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
-        #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
-        #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
-        #[from(@core::str::Utf8Error, .0 =InternalErrorKind::Http)]
+        #[from]
         #[subset_into(Internal(.0, crate::Operation::Registration))]
         Internal(InternalErrorKind),
     }
 
-    #[derive(Debug, Copy, Clone, errare::Display)]
+    #[derive(Debug, Copy, Clone, errare::Display, errare::From)]
     #[errare::subsets(crate::InternalErrorKind)]
     pub enum InternalErrorKind {
         #[display("URL parsing error")]
+        #[from(@crate::foreign::UrlParseError)]
         Url,
-        #[display("erialization/deserialization error")]
+        #[display("serialization/deserialization error")]
+        #[from(@crate::foreign::SerdeError)]
         SerDe,
         #[display("invalid UTF8")]
+        #[from(@core::str::Utf8Error)]
         Utf8,
         #[display("HTTP error")]
+        #[from(@crate::foreign::HttpError)]
         Http,
     }
 }
