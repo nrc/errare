@@ -1,0 +1,5 @@
+error: `#[from(fn(...))]` is not allowed on enum variants; place it on the enum itself
+ --> tests/compile_fail/from_fn_call_on_variant.rs:9:5
+  |
+9 |     #[from(some_fn(@String))]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^

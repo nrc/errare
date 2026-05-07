@@ -401,3 +401,131 @@ fn from_all_field_refs_reads_input() {
     assert_eq!(err.msg, "z");
     assert_eq!(err.code, 1);
 }
+
+// --- fn-call form: #[from(fn_path(args...))] ---
+
+fn build_fn_single(s: String) -> FnCallSingle {
+    FnCallSingle { msg: s, code: 0 }
+}
+
+fn build_fn_multi(s: String, n: u32) -> FnCallMulti {
+    FnCallMulti { msg: s, code: n }
+}
+
+fn build_fn_zero() -> FnCallZero {
+    FnCallZero("fixed".to_string())
+}
+
+fn build_fn_mixed(s: String, code: u32) -> FnCallMixed {
+    FnCallMixed { msg: s, code }
+}
+
+fn build_fn_enum_a(s: String) -> FnCallEnumTest {
+    FnCallEnumTest::A { msg: s }
+}
+
+fn build_fn_enum_b(n: u32) -> FnCallEnumTest {
+    FnCallEnumTest::B(n)
+}
+
+fn build_fn_coexist(n: u32) -> FnCallCoexist {
+    FnCallCoexist {
+        msg: String::new(),
+        code: n,
+    }
+}
+
+#[derive(Debug, Error)]
+#[from(build_fn_single(@String))]
+pub struct FnCallSingle {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(build_fn_multi(@String, @u32))]
+pub struct FnCallMulti {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(build_fn_zero())]
+pub struct FnCallZero(pub String);
+
+#[derive(Debug, Error)]
+#[from(build_fn_mixed(@String, 42u32))]
+pub struct FnCallMixed {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[derive(Debug, Error)]
+#[from(build_fn_enum_a(@String))]
+#[from(build_fn_enum_b(@u32))]
+pub enum FnCallEnumTest {
+    A { msg: String },
+    B(u32),
+}
+
+// Coexistence: regular defaults form + fn-call form on the same struct.
+#[derive(Debug, Error)]
+#[from(code = 0)]
+#[from(build_fn_coexist(@u32))]
+pub struct FnCallCoexist {
+    pub msg: String,
+    pub code: u32,
+}
+
+#[test]
+fn from_fn_call_single_type() {
+    let err: FnCallSingle = "hello".to_string().into();
+    assert_eq!(err.msg, "hello");
+    assert_eq!(err.code, 0);
+}
+
+#[test]
+fn from_fn_call_multi_type() {
+    let err: FnCallMulti = ("hello".to_string(), 42u32).into();
+    assert_eq!(err.msg, "hello");
+    assert_eq!(err.code, 42);
+}
+
+#[test]
+fn from_fn_call_zero_type() {
+    let err: FnCallZero = ().into();
+    assert_eq!(err.0, "fixed");
+}
+
+#[test]
+fn from_fn_call_mixed() {
+    let err: FnCallMixed = "hello".to_string().into();
+    assert_eq!(err.msg, "hello");
+    assert_eq!(err.code, 42);
+}
+
+#[test]
+fn from_fn_call_enum_string() {
+    let err: FnCallEnumTest = "hello".to_string().into();
+    assert!(matches!(err, FnCallEnumTest::A { msg } if msg == "hello"));
+}
+
+#[test]
+fn from_fn_call_enum_u32() {
+    let err: FnCallEnumTest = 42u32.into();
+    assert!(matches!(err, FnCallEnumTest::B(42)));
+}
+
+#[test]
+fn from_fn_call_coexist_string() {
+    let err: FnCallCoexist = "hello".to_string().into();
+    assert_eq!(err.msg, "hello");
+    assert_eq!(err.code, 0);
+}
+
+#[test]
+fn from_fn_call_coexist_u32() {
+    let err: FnCallCoexist = 7u32.into();
+    assert_eq!(err.msg, "");
+    assert_eq!(err.code, 7);
+}

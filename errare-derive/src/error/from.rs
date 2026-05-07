@@ -9,6 +9,162 @@ use super::util::{
     FromDefault, FromDefaultKey, FromDefaultValue, apply_default, unnamed_field_var,
 };
 
+// ── fn-call form ──────────────────────────────────────────────────────────────
+
+enum FnCallArg {
+    Type(syn::Path),
+    Expr(Expr),
+}
+
+struct FnCallAttrArgs {
+    func: syn::Path,
+    args: Vec<FnCallArg>,
+}
+
+impl syn::parse::Parse for FnCallArg {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        if input.peek(syn::Token![@]) {
+            let _: syn::Token![@] = input.parse()?;
+            Ok(FnCallArg::Type(input.parse()?))
+        } else {
+            Ok(FnCallArg::Expr(input.parse()?))
+        }
+    }
+}
+
+impl syn::parse::Parse for FnCallAttrArgs {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let func: syn::Path = input.parse()?;
+        let inner;
+        syn::parenthesized!(inner in input);
+        let args = Punctuated::<FnCallArg, syn::Token![,]>::parse_terminated(&inner)?
+            .into_iter()
+            .collect();
+        Ok(FnCallAttrArgs { func, args })
+    }
+}
+
+// Returns true if the token stream looks like a fn-call form (path + parens).
+// Returns false for the defaults/explicit-type form: empty, starts with @,
+// starts with a literal (LitInt), or starts with Ident followed by =.
+// Operates on the raw token tree to avoid consuming the stream.
+fn is_fn_call_tokens(tokens: &proc_macro2::TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+    let mut iter = tokens.clone().into_iter();
+    match iter.next() {
+        None => false,
+        Some(TokenTree::Punct(p)) if p.as_char() == '@' => false,
+        Some(TokenTree::Literal(_)) => false,
+        Some(TokenTree::Ident(_)) => !matches!(
+            iter.next(),
+            Some(TokenTree::Punct(p)) if p.as_char() == '='
+        ),
+        _ => true,
+    }
+}
+
+fn get_fn_call_from_attrs(attrs: &[Attribute]) -> Result<Vec<FnCallAttrArgs>> {
+    let mut result = vec![];
+    for attr in attrs {
+        if !attr.path().is_ident("from") {
+            continue;
+        }
+        if let Meta::List(list) = &attr.meta
+            && is_fn_call_tokens(&list.tokens)
+        {
+            result.push(list.parse_args::<FnCallAttrArgs>()?);
+        }
+    }
+    Ok(result)
+}
+
+fn check_no_fn_call_on_variant(attrs: &[Attribute]) -> Result<()> {
+    for attr in attrs {
+        if !attr.path().is_ident("from") {
+            continue;
+        }
+        if let Meta::List(list) = &attr.meta
+            && is_fn_call_tokens(&list.tokens)
+        {
+            return Err(Error::new_spanned(
+                attr,
+                "`#[from(fn(...))]` is not allowed on enum variants; place it on the enum itself",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn build_fn_call_from(fc: &FnCallAttrArgs, input: &DeriveInput) -> TokenStream2 {
+    let name = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let func = &fc.func;
+    let type_count = fc
+        .args
+        .iter()
+        .filter(|a| matches!(a, FnCallArg::Type(_)))
+        .count();
+
+    let (from_ty, param) = match type_count {
+        0 => (quote! { () }, quote! { _value }),
+        1 => {
+            let t = fc
+                .args
+                .iter()
+                .find_map(|a| {
+                    if let FnCallArg::Type(p) = a {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            (quote! { #t }, quote! { value })
+        }
+        _ => {
+            let types: Vec<_> = fc
+                .args
+                .iter()
+                .filter_map(|a| {
+                    if let FnCallArg::Type(p) = a {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            (quote! { (#(#types),*) }, quote! { value })
+        }
+    };
+
+    let mut type_idx = 0usize;
+    let call_args: Vec<TokenStream2> = fc
+        .args
+        .iter()
+        .map(|arg| match arg {
+            FnCallArg::Type(_) => {
+                let ts = if type_count == 1 {
+                    quote! { value }
+                } else {
+                    let idx = Index::from(type_idx);
+                    quote! { value.#idx }
+                };
+                type_idx += 1;
+                ts
+            }
+            FnCallArg::Expr(expr) => quote! { #expr },
+        })
+        .collect();
+
+    quote! {
+        impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
+            fn from(#param: #from_ty) -> Self { #func(#(#call_args),*) }
+        }
+    }
+}
+
+// ── defaults/explicit-type form ───────────────────────────────────────────────
+
 struct FromAttrArgs {
     explicit_type: Option<syn::Path>,
     defaults: Vec<FromDefault>,
@@ -47,27 +203,33 @@ struct FromAttr<'a> {
 }
 
 fn get_from_attr(attrs: &[Attribute]) -> Result<Option<FromAttr<'_>>> {
-    let Some(attr) = attrs.iter().find(|a| a.path().is_ident("from")) else {
-        return Ok(None);
-    };
-    let (explicit_type, defaults) = match &attr.meta {
-        Meta::Path(_) => (None, vec![]),
-        Meta::List(list) => {
-            let args = list.parse_args::<FromAttrArgs>()?;
-            (args.explicit_type, args.defaults)
+    for attr in attrs {
+        if !attr.path().is_ident("from") {
+            continue;
         }
-        Meta::NameValue(_) => {
-            return Err(Error::new_spanned(
-                attr,
-                "expected `#[from]` or `#[from(...)]`",
-            ));
-        }
-    };
-    Ok(Some(FromAttr {
-        attr,
-        explicit_type,
-        defaults,
-    }))
+        let (explicit_type, defaults) = match &attr.meta {
+            Meta::Path(_) => (None, vec![]),
+            Meta::List(list) => {
+                if is_fn_call_tokens(&list.tokens) {
+                    continue;
+                }
+                let args = list.parse_args::<FromAttrArgs>()?;
+                (args.explicit_type, args.defaults)
+            }
+            Meta::NameValue(_) => {
+                return Err(Error::new_spanned(
+                    attr,
+                    "expected `#[from]` or `#[from(...)]`",
+                ));
+            }
+        };
+        return Ok(Some(FromAttr {
+            attr,
+            explicit_type,
+            defaults,
+        }));
+    }
+    Ok(None)
 }
 
 // Named fields: infer From type from non-defaulted fields; value is destructured by name.
@@ -346,45 +508,56 @@ pub(super) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
 
     match &input.data {
         Data::Struct(data) => {
-            let Some(from_attr) = get_from_attr(&input.attrs)? else {
-                return Ok(quote! {});
-            };
-            let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
-                build_from_explicit(None, &data.fields, &from_attr.defaults, ty)
-            } else {
-                check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
-                build_from(None, &data.fields, &from_attr.defaults, from_attr.attr)?
-            };
-            Ok(quote! {
-                impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
-                    fn from(#param: #from_ty) -> Self { #body }
-                }
-            })
-        }
-        Data::Enum(data) => data
-            .variants
-            .iter()
-            .filter_map(|v| {
-                get_from_attr(&v.attrs)
-                    .map(|opt| opt.map(|fa| (v, fa)))
-                    .transpose()
-            })
-            .map(|r| {
-                let (v, from_attr) = r?;
-                let vname = &v.ident;
+            let defaults_impl = if let Some(from_attr) = get_from_attr(&input.attrs)? {
                 let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
-                    build_from_explicit(Some(vname), &v.fields, &from_attr.defaults, ty)
+                    build_from_explicit(None, &data.fields, &from_attr.defaults, ty)
                 } else {
                     check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
-                    build_from(Some(vname), &v.fields, &from_attr.defaults, from_attr.attr)?
+                    build_from(None, &data.fields, &from_attr.defaults, from_attr.attr)?
                 };
-                Ok(quote! {
+                quote! {
                     impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                         fn from(#param: #from_ty) -> Self { #body }
                     }
+                }
+            } else {
+                quote! {}
+            };
+            let fn_call_impls: TokenStream2 = get_fn_call_from_attrs(&input.attrs)?
+                .iter()
+                .map(|fc| build_fn_call_from(fc, input))
+                .collect();
+            Ok(quote! { #defaults_impl #fn_call_impls })
+        }
+        Data::Enum(data) => {
+            let variant_impls: TokenStream2 = data
+                .variants
+                .iter()
+                .map(|v| -> Result<TokenStream2> {
+                    check_no_fn_call_on_variant(&v.attrs)?;
+                    let Some(from_attr) = get_from_attr(&v.attrs)? else {
+                        return Ok(quote! {});
+                    };
+                    let vname = &v.ident;
+                    let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
+                        build_from_explicit(Some(vname), &v.fields, &from_attr.defaults, ty)
+                    } else {
+                        check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
+                        build_from(Some(vname), &v.fields, &from_attr.defaults, from_attr.attr)?
+                    };
+                    Ok(quote! {
+                        impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
+                            fn from(#param: #from_ty) -> Self { #body }
+                        }
+                    })
                 })
-            })
-            .collect(),
+                .collect::<Result<TokenStream2>>()?;
+            let fn_call_impls: TokenStream2 = get_fn_call_from_attrs(&input.attrs)?
+                .iter()
+                .map(|fc| build_fn_call_from(fc, input))
+                .collect();
+            Ok(quote! { #variant_impls #fn_call_impls })
+        }
         Data::Union(_) => Ok(quote! {}),
     }
 }

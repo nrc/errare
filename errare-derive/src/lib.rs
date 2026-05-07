@@ -267,6 +267,43 @@ mod error;
 /// // field 2: value.1 (auto, counter=1)
 /// ```
 ///
+/// ## Function-call form (`fn_path(args...)`)
+///
+/// `#[from(fn_path(args...))]` generates a `From` impl whose body delegates to
+/// an external function. Each argument is either:
+///
+/// - `@Type` — a type that becomes part of the `From` input, replaced by
+///   `value` / `value.0`, `value.1`, … in the call.
+/// - An expression — passed verbatim in the function call.
+///
+/// The `From` input type is determined by the `@Type` arguments:
+///
+/// - **Zero** `@Type` args → `From<()>`, parameter named `_value`.
+/// - **One** `@Type` arg → `From<T>`, body passes `value` directly.
+/// - **Multiple** `@Type` args → `From<(T1, T2, ...)>`, body passes
+///   `value.0`, `value.1`, … in declaration order.
+///
+/// The attribute is allowed on structs and enums but **not** on enum variants;
+/// place it on the enum itself. Multiple fn-call attrs may appear on the same
+/// item and coexist with the existing `#[from]` / `#[from(@Type, ...)]` forms.
+///
+/// ```rust,ignore
+/// fn wrap_io(e: std::io::Error) -> MyError { MyError::Io(e) }
+/// fn wrap_pair(s: String, n: u32) -> MyError { MyError::Pair(s, n) }
+/// fn make_default() -> MyError { MyError::Unknown }
+///
+/// #[derive(Error)]
+/// #[from(wrap_io(@std::io::Error))]
+/// #[from(wrap_pair(@String, @u32))]
+/// #[from(make_default())]
+/// enum MyError { Io(std::io::Error), Pair(String, u32), Unknown }
+///
+/// // generates:
+/// // impl From<std::io::Error> for MyError { fn from(value: …) -> Self { wrap_io(value) } }
+/// // impl From<(String, u32)>  for MyError { fn from(value: …) -> Self { wrap_pair(value.0, value.1) } }
+/// // impl From<()>             for MyError { fn from(_value: ()) -> Self { make_default() } }
+/// ```
+///
 /// # `#[subsets]` attribute
 ///
 /// Generates `From<Self>` impls for a list of target types. Currently only
