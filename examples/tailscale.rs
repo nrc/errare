@@ -99,14 +99,13 @@ mod register {
     use crate::foreign::Url;
 
     #[derive(errare::Error, Debug, Clone)]
-    //#[subsets(crate::Error)]
+    #[subsets(crate::Error)]
     pub enum RegistrationError {
         #[display("machine was not authorized by control to join tailnet")]
-        // TODO match patterns
-        // #[subset_into(
-        //     Some(u) => MachineNotAuthorized(u),
-        //     None => Internal(crate::InternalErrorKind::MachineAuthorization, crate::Operation::Registration),
-        // )]
+        #[subset_into(
+            Some(u) => MachineNotAuthorized(u),
+            None => Internal(crate::InternalErrorKind::MachineAuthorization, crate::Operation::Registration),
+        )]
         MachineNotAuthorized(Option<Url>),
 
         #[display("error during registration: {0}")]
@@ -115,7 +114,7 @@ mod register {
         #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
         #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
         #[from(@core::str::Utf8Error, .0 =InternalErrorKind::Http)]
-        //#[subset_into(Internal(.0, crate::Operation::Registration))]
+        #[subset_into(Internal(.0, crate::Operation::Registration))]
         Internal(InternalErrorKind),
     }
 

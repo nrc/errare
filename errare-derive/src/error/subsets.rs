@@ -1,7 +1,7 @@
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 use syn::{
-    Data, DeriveInput, Error, Expr, Fields, Ident, Index, LitInt, Meta, Result,
+    Data, DeriveInput, Error, Expr, Fields, Ident, Index, LitInt, Meta, Pat, Result,
     punctuated::Punctuated,
 };
 
@@ -239,11 +239,32 @@ pub(crate) enum SubsetIntoFields {
     Named(Vec<(Ident, SubsetIntoArg)>),
 }
 
-/// Parsed content of a `#[subset_into(Variant)]`, `#[subset_into(Variant(expr, ...))]`,
-/// or `#[subset_into(Variant { field: expr, ... })]` argument.
-pub(crate) struct SubsetIntoTarget {
-    pub(crate) variant: Ident,
-    pub(crate) fields: SubsetIntoFields,
+/// One arm in a `#[subset_into(Pat => expr, ...)]` pattern-match form.
+pub(crate) struct PatternArm {
+    pub(crate) pat: Pat,
+    pub(crate) expr: Expr,
+}
+
+impl syn::parse::Parse for PatternArm {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let pat = Pat::parse_multi_with_leading_vert(input)?;
+        let _: syn::Token![=>] = input.parse()?;
+        let expr: Expr = input.parse()?;
+        Ok(PatternArm { pat, expr })
+    }
+}
+
+/// Parsed content of a `#[subset_into(...)]` argument — either a variant instantiation
+/// expression or a comma-separated list of `pattern => expression` arms.
+pub(crate) enum SubsetIntoTarget {
+    /// `#[subset_into(Variant)]`, `#[subset_into(Variant(...))]`, or
+    /// `#[subset_into(Variant { ... })]`
+    Vie {
+        variant: Ident,
+        fields: SubsetIntoFields,
+    },
+    /// `#[subset_into(Pat => expr, Pat => expr, ...)]`
+    PatternMatch(Vec<PatternArm>),
 }
 
 struct NamedField {
@@ -262,6 +283,14 @@ impl syn::parse::Parse for NamedField {
 
 impl syn::parse::Parse for SubsetIntoTarget {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        // Detect pattern-match mode: a leading Pat followed by `=>` at the top level.
+        // `=>` never appears in the old VIE syntax, so this is unambiguous.
+        let fork = input.fork();
+        if Pat::parse_single(&fork).is_ok() && fork.peek(syn::Token![=>]) {
+            let arms = Punctuated::<PatternArm, syn::Token![,]>::parse_terminated(input)?;
+            return Ok(SubsetIntoTarget::PatternMatch(arms.into_iter().collect()));
+        }
+
         let variant: Ident = input.parse()?;
         let fields = if input.peek(syn::token::Paren) {
             let inner;
@@ -281,7 +310,7 @@ impl syn::parse::Parse for SubsetIntoTarget {
         } else {
             SubsetIntoFields::Unit
         };
-        Ok(SubsetIntoTarget { variant, fields })
+        Ok(SubsetIntoTarget::Vie { variant, fields })
     }
 }
 
@@ -320,8 +349,9 @@ fn get_subset_into(attrs: &[syn::Attribute]) -> Result<Option<SubsetIntoTarget>>
     Ok(None)
 }
 
-/// Generates a match arm for one source variant using an explicit `#[subset_into]` target.
+/// Generates match arms for one source variant using an explicit `#[subset_into]` target.
 ///
+/// Returns a vec of arms: one for `Vie`, one per `PatternArm` for `PatternMatch`.
 /// Source fields are bound by name / positional var so exprs in `si.fields` can reference them.
 /// `SubsetIntoFields::Unit` means "forward source fields unchanged" (rename only).
 fn subset_into_arm(
@@ -330,53 +360,86 @@ fn subset_into_arm(
     vname: &Ident,
     v_fields: &Fields,
     si: &SubsetIntoTarget,
-) -> TokenStream2 {
-    let target_vname = &si.variant;
+) -> Result<Vec<TokenStream2>> {
+    match si {
+        SubsetIntoTarget::PatternMatch(pattern_arms) => pattern_arms
+            .iter()
+            .map(|arm| {
+                let Expr::Call(call) = &arm.expr else {
+                    return Err(Error::new_spanned(
+                        &arm.expr,
+                        "expected a call expression of the form `Variant(args...)`",
+                    ));
+                };
+                let Expr::Path(func_path) = call.func.as_ref() else {
+                    return Err(Error::new_spanned(
+                        call.func.as_ref(),
+                        "expected an unqualified variant name",
+                    ));
+                };
+                if func_path.qself.is_some() || func_path.path.segments.len() != 1 {
+                    return Err(Error::new_spanned(
+                        &func_path.path,
+                        "expected an unqualified variant name",
+                    ));
+                }
+                let target_vname = &func_path.path.segments[0].ident;
+                let pat = &arm.pat;
+                let args = &call.args;
+                Ok(quote! { #name::#vname(#pat) => #target::#target_vname(#args) })
+            })
+            .collect(),
+        SubsetIntoTarget::Vie {
+            variant: target_vname,
+            fields,
+        } => {
+            let bind_pat = match v_fields {
+                Fields::Named(named) => {
+                    let fnames: Vec<_> = named
+                        .named
+                        .iter()
+                        .map(|f| f.ident.as_ref().unwrap())
+                        .collect();
+                    quote! { { #(#fnames),* } }
+                }
+                Fields::Unnamed(unnamed) => {
+                    let vars: Vec<_> = (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
+                    quote! { (#(#vars),*) }
+                }
+                Fields::Unit => quote! {},
+            };
 
-    let bind_pat = match v_fields {
-        Fields::Named(named) => {
-            let fnames: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| f.ident.as_ref().unwrap())
-                .collect();
-            quote! { { #(#fnames),* } }
-        }
-        Fields::Unnamed(unnamed) => {
-            let vars: Vec<_> = (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
-            quote! { (#(#vars),*) }
-        }
-        Fields::Unit => quote! {},
-    };
+            let construct = match fields {
+                SubsetIntoFields::Unit => match v_fields {
+                    Fields::Named(named) => {
+                        let fnames: Vec<_> = named
+                            .named
+                            .iter()
+                            .map(|f| f.ident.as_ref().unwrap())
+                            .collect();
+                        quote! { #target::#target_vname { #(#fnames: #fnames.into()),* } }
+                    }
+                    Fields::Unnamed(unnamed) => {
+                        let vars: Vec<_> =
+                            (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
+                        quote! { #target::#target_vname(#(#vars.into()),*) }
+                    }
+                    Fields::Unit => quote! { #target::#target_vname },
+                },
+                SubsetIntoFields::Tuple(args) => {
+                    let emitted: Vec<_> = args.iter().map(emit_arg).collect();
+                    quote! { #target::#target_vname(#(#emitted),*) }
+                }
+                SubsetIntoFields::Named(fields) => {
+                    let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
+                    let emitted: Vec<_> = fields.iter().map(|(_, v)| emit_arg(v)).collect();
+                    quote! { #target::#target_vname { #(#names: #emitted),* } }
+                }
+            };
 
-    let construct = match &si.fields {
-        SubsetIntoFields::Unit => match v_fields {
-            Fields::Named(named) => {
-                let fnames: Vec<_> = named
-                    .named
-                    .iter()
-                    .map(|f| f.ident.as_ref().unwrap())
-                    .collect();
-                quote! { #target::#target_vname { #(#fnames: #fnames.into()),* } }
-            }
-            Fields::Unnamed(unnamed) => {
-                let vars: Vec<_> = (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
-                quote! { #target::#target_vname(#(#vars.into()),*) }
-            }
-            Fields::Unit => quote! { #target::#target_vname },
-        },
-        SubsetIntoFields::Tuple(args) => {
-            let emitted: Vec<_> = args.iter().map(emit_arg).collect();
-            quote! { #target::#target_vname(#(#emitted),*) }
+            Ok(vec![quote! { #name::#vname #bind_pat => #construct }])
         }
-        SubsetIntoFields::Named(fields) => {
-            let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
-            let emitted: Vec<_> = fields.iter().map(|(_, v)| emit_arg(v)).collect();
-            quote! { #target::#target_vname { #(#names: #emitted),* } }
-        }
-    };
-
-    quote! { #name::#vname #bind_pat => #construct }
+    }
 }
 
 /// Strips all `#[subset_into]` attrs from enum variant attrs, parsing and validating each one.
@@ -440,16 +503,16 @@ pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Resu
 
             match &input.data {
                 Data::Enum(data) => {
-                    let arms: Result<Vec<TokenStream2>> = data
+                    let arms: Vec<TokenStream2> = data
                         .variants
                         .iter()
-                        .map(|v| {
+                        .map(|v| -> Result<Vec<TokenStream2>> {
                             let vname = &v.ident;
-                            let arm = match get_subset_into(&v.attrs)? {
+                            match get_subset_into(&v.attrs)? {
                                 Some(si) => {
                                     subset_into_arm(name, target, vname, &v.fields, &si)
                                 }
-                                None => match &v.fields {
+                                None => Ok(vec![match &v.fields {
                                     Fields::Named(named) => {
                                         let field_names: Vec<_> = named
                                             .named
@@ -471,12 +534,13 @@ pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Resu
                                     Fields::Unit => quote! {
                                         #name::#vname => #target::#vname
                                     },
-                                },
-                            };
-                            Ok(arm)
+                                }]),
+                            }
                         })
+                        .collect::<Result<Vec<_>>>()?
+                        .into_iter()
+                        .flatten()
                         .collect();
-                    let arms = arms?;
 
                     Ok(quote! {
                         impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {

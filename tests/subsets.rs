@@ -406,3 +406,38 @@ fn subsets_into_mixed_targets() {
     assert!(matches!(a, MixedIntoA::Wrapped(MixedIntoSource::Foo(1))));
     assert!(matches!(b, MixedIntoB::Foo(2)));
 }
+
+// `#[subset_into(Pat => Variant(args))]` pattern-match form
+#[derive(Debug, Error)]
+#[subsets(PatMatchTarget)]
+pub enum PatMatchSource {
+    #[subset_into(Some(x) => Present(x), None => Absent())]
+    Wrapped(Option<u32>),
+    #[subset_into(x => Other(x))]
+    Plain(u32),
+}
+
+#[derive(Debug, Error)]
+pub enum PatMatchTarget {
+    Present(u32),
+    Absent(),
+    Other(u32),
+}
+
+#[test]
+fn subset_into_pattern_match_some() {
+    let t: PatMatchTarget = PatMatchSource::Wrapped(Some(7)).into();
+    assert!(matches!(t, PatMatchTarget::Present(7)));
+}
+
+#[test]
+fn subset_into_pattern_match_none() {
+    let t: PatMatchTarget = PatMatchSource::Wrapped(None).into();
+    assert!(matches!(t, PatMatchTarget::Absent()));
+}
+
+#[test]
+fn subset_into_pattern_match_plain() {
+    let t: PatMatchTarget = PatMatchSource::Plain(3).into();
+    assert!(matches!(t, PatMatchTarget::Other(3)));
+}
