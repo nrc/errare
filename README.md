@@ -76,7 +76,6 @@ TODO:
   - opt-out by making error recoverable? Can we then store the info for logging somewhere?
   - pluggable logging integration
 - somehow store the backtrace and/or conversion stack in the error, other metadata
-  - backtrace/provide and source in Error trait
 - context for creating errors/logging
   - thread-local, task-local, or global (or None), via feature
 - debug mode

@@ -1,6 +1,6 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use syn::{Attribute, Expr, Ident, LitInt, Result, Type};
+use syn::{Expr, Ident, LitInt, Result, Type};
 
 pub struct FromDefault {
     pub key: FromDefaultKey,
@@ -82,21 +82,11 @@ impl FromDefault {
     }
 }
 
-pub fn has_noctor(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("noctor"))
-}
-
-pub fn to_snake_case(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut prev = '_';
-    for ch in s.chars() {
-        if ch.is_uppercase() && (prev.is_lowercase() || prev.is_ascii_digit()) {
-            out.push('_');
-        }
-        out.push(ch.to_ascii_lowercase());
-        prev = ch;
+pub fn self_prefix(vname: Option<&Ident>) -> TokenStream2 {
+    match vname {
+        None => quote! { Self },
+        Some(v) => quote! { Self::#v },
     }
-    out
 }
 
 pub fn unnamed_field_var(i: usize) -> Ident {

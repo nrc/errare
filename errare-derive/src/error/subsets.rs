@@ -13,34 +13,34 @@ mod kw {
 
 // ── IntoVIE types (for `#[subsets(Target into VIE)]`) ────────────────────────
 
-/// An argument in an `into` variant instantiation expression.
+/// An argument in an `into` variant instantiation expression (VIE).
 ///
 /// - `@` → `value` (the whole input); valid for both struct and enum sources.
 /// - `@.f` or `.f` → `value.f` (field access); valid for struct sources only.
 /// - anything else → verbatim expression.
-pub(crate) enum IntoVIEArg {
+pub(crate) enum IntoVieArg {
     InputValue,
     FieldAccess(FromDefaultKey, Span),
     Expr(Expr),
 }
 
-impl syn::parse::Parse for IntoVIEArg {
+impl syn::parse::Parse for IntoVieArg {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         if input.peek(syn::Token![@]) {
             let _: syn::Token![@] = input.parse()?;
             if input.peek(syn::Token![.]) {
                 let _: syn::Token![.] = input.parse()?;
                 let (key, span) = parse_key_with_span(input)?;
-                Ok(IntoVIEArg::FieldAccess(key, span))
+                Ok(IntoVieArg::FieldAccess(key, span))
             } else {
-                Ok(IntoVIEArg::InputValue)
+                Ok(IntoVieArg::InputValue)
             }
         } else if input.peek(syn::Token![.]) {
             let _: syn::Token![.] = input.parse()?;
             let (key, span) = parse_key_with_span(input)?;
-            Ok(IntoVIEArg::FieldAccess(key, span))
+            Ok(IntoVieArg::FieldAccess(key, span))
         } else {
-            Ok(IntoVIEArg::Expr(input.parse()?))
+            Ok(IntoVieArg::Expr(input.parse()?))
         }
     }
 }
@@ -57,41 +57,41 @@ fn parse_key_with_span(input: syn::parse::ParseStream) -> Result<(FromDefaultKey
     }
 }
 
-enum IntoVIEFields {
+enum IntoVieFields {
     Unit,
-    Tuple(Vec<IntoVIEArg>),
-    Named(Vec<(Ident, IntoVIEArg)>),
+    Tuple(Vec<IntoVieArg>),
+    Named(Vec<(Ident, IntoVieArg)>),
 }
 
 struct IntoVIENamedField {
     name: Ident,
-    value: IntoVIEArg,
+    value: IntoVieArg,
 }
 
 impl syn::parse::Parse for IntoVIENamedField {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         let name: Ident = input.parse()?;
         let _: syn::Token![:] = input.parse()?;
-        let value: IntoVIEArg = input.parse()?;
+        let value: IntoVieArg = input.parse()?;
         Ok(IntoVIENamedField { name, value })
     }
 }
 
-struct IntoVIE {
+struct IntoVie {
     variant: Ident,
-    fields: IntoVIEFields,
+    fields: IntoVieFields,
 }
 
-impl syn::parse::Parse for IntoVIE {
+impl syn::parse::Parse for IntoVie {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         let variant: Ident = input.parse()?;
         let fields = if input.peek(syn::token::Paren) {
             let inner;
             syn::parenthesized!(inner in input);
-            let args = Punctuated::<IntoVIEArg, syn::Token![,]>::parse_terminated(&inner)?
+            let args = Punctuated::<IntoVieArg, syn::Token![,]>::parse_terminated(&inner)?
                 .into_iter()
                 .collect();
-            IntoVIEFields::Tuple(args)
+            IntoVieFields::Tuple(args)
         } else if input.peek(syn::token::Brace) {
             let inner;
             syn::braced!(inner in input);
@@ -99,27 +99,27 @@ impl syn::parse::Parse for IntoVIE {
                 .into_iter()
                 .map(|f| (f.name, f.value))
                 .collect();
-            IntoVIEFields::Named(named)
+            IntoVieFields::Named(named)
         } else {
-            IntoVIEFields::Unit
+            IntoVieFields::Unit
         };
-        Ok(IntoVIE { variant, fields })
+        Ok(IntoVie { variant, fields })
     }
 }
 
-fn vie_uses_input(vie: &IntoVIE) -> bool {
-    let uses = |a: &IntoVIEArg| !matches!(a, IntoVIEArg::Expr(_));
+fn vie_uses_input(vie: &IntoVie) -> bool {
+    let uses = |a: &IntoVieArg| !matches!(a, IntoVieArg::Expr(_));
     match &vie.fields {
-        IntoVIEFields::Unit => false,
-        IntoVIEFields::Tuple(args) => args.iter().any(uses),
-        IntoVIEFields::Named(fields) => fields.iter().any(|(_, v)| uses(v)),
+        IntoVieFields::Unit => false,
+        IntoVieFields::Tuple(args) => args.iter().any(uses),
+        IntoVieFields::Named(fields) => fields.iter().any(|(_, v)| uses(v)),
     }
 }
 
-fn emit_into_vie_arg(arg: &IntoVIEArg, is_struct: bool) -> Result<TokenStream2> {
+fn emit_into_vie_arg(arg: &IntoVieArg, is_struct: bool) -> Result<TokenStream2> {
     match arg {
-        IntoVIEArg::InputValue => Ok(quote! { value }),
-        IntoVIEArg::FieldAccess(key, span) => {
+        IntoVieArg::InputValue => Ok(quote! { value }),
+        IntoVieArg::FieldAccess(key, span) => {
             if !is_struct {
                 return Err(Error::new(
                     *span,
@@ -135,14 +135,14 @@ fn emit_into_vie_arg(arg: &IntoVIEArg, is_struct: bool) -> Result<TokenStream2> 
                 }
             })
         }
-        IntoVIEArg::Expr(expr) => Ok(quote! { #expr }),
+        IntoVieArg::Expr(expr) => Ok(quote! { #expr }),
     }
 }
 
 fn subsets_from_into_vie(
     input: &DeriveInput,
     target: &syn::Path,
-    vie: &IntoVIE,
+    vie: &IntoVie,
 ) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -155,8 +155,8 @@ fn subsets_from_into_vie(
     };
 
     let construct = match &vie.fields {
-        IntoVIEFields::Unit => quote! { #target::#vname },
-        IntoVIEFields::Tuple(args) => {
+        IntoVieFields::Unit => quote! { #target::#vname },
+        IntoVieFields::Tuple(args) => {
             let emitted: Result<Vec<_>> = args
                 .iter()
                 .map(|a| emit_into_vie_arg(a, is_struct))
@@ -164,7 +164,7 @@ fn subsets_from_into_vie(
             let emitted = emitted?;
             quote! { #target::#vname(#(#emitted),*) }
         }
-        IntoVIEFields::Named(fields) => {
+        IntoVieFields::Named(fields) => {
             let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
             let emitted: Result<Vec<_>> = fields
                 .iter()
@@ -189,7 +189,7 @@ fn subsets_from_into_vie(
 /// One entry in `#[subsets(TypeA into VIE, TypeB, ...)]`.
 pub(crate) struct SubsetsEntry {
     pub(crate) target: syn::Path,
-    into_vie: Option<IntoVIE>,
+    into_vie: Option<IntoVie>,
 }
 
 impl syn::parse::Parse for SubsetsEntry {
@@ -197,7 +197,7 @@ impl syn::parse::Parse for SubsetsEntry {
         let target: syn::Path = input.parse()?;
         let into_vie = if input.peek(kw::into) {
             let _: kw::into = input.parse()?;
-            Some(input.parse::<IntoVIE>()?)
+            Some(input.parse::<IntoVie>()?)
         } else {
             None
         };

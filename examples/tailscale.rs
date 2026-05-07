@@ -239,5 +239,6 @@ fn is_network_error(err: &std::io::Error) -> bool {
 }
 
 pub fn main() -> Result<(), Error> {
+    // TODO use the errors
     Ok(())
 }

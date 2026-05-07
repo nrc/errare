@@ -5,9 +5,24 @@ use syn::{
     Type, punctuated::Punctuated,
 };
 
-use super::util::{
-    FromDefault, apply_default, has_noctor, is_numeric, to_snake_case, unnamed_field_var,
-};
+use super::util::{FromDefault, apply_default, is_numeric, self_prefix, unnamed_field_var};
+
+fn has_noctor(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("noctor"))
+}
+
+fn to_snake_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev = '_';
+    for ch in s.chars() {
+        if ch.is_uppercase() && (prev.is_lowercase() || prev.is_ascii_digit()) {
+            out.push('_');
+        }
+        out.push(ch.to_ascii_lowercase());
+        prev = ch;
+    }
+    out
+}
 
 struct CtorAttr {
     variant: Option<Ident>,
@@ -125,10 +140,7 @@ fn ctor_exprs_unnamed(unnamed: &FieldsUnnamed) -> Vec<TokenStream2> {
 }
 
 fn ctor_body(vname: Option<&Ident>, fields: &Fields) -> TokenStream2 {
-    let prefix = match vname {
-        None => quote! { Self },
-        Some(v) => quote! { Self::#v },
-    };
+    let prefix = self_prefix(vname);
     match fields {
         Fields::Named(named) => {
             let inits = ctor_inits_named(named);
@@ -202,10 +214,7 @@ fn ctor_with_defaults(
     fields: &Fields,
     defaults: &[FromDefault],
 ) -> (TokenStream2, TokenStream2) {
-    let prefix = match vname {
-        None => quote! { Self },
-        Some(v) => quote! { Self::#v },
-    };
+    let prefix = self_prefix(vname);
     match fields {
         Fields::Named(named) => {
             let (params, inits) = named_ctor_with_defaults_parts(named, defaults);
