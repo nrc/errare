@@ -800,3 +800,37 @@ pub use errare_derive::main;
 /// ```
 #[doc(inline)]
 pub use errare_derive::subsets;
+/// Marks a test function as an errare test.
+///
+/// Injects errare initialization into the test body so that
+/// [`Errare::get_global`] and context-lookup syntax (`*.key`) work without any
+/// manual setup. Behaves differently depending on the `tokio` feature flag and
+/// whether the annotated function is `async`:
+///
+/// - **Sync** (with or without the `tokio` feature): prepends `#[test]` and
+///   inserts `Errare::init` + `Errare::set_global` at the top of the body,
+///   using [`Context::ThreadLocal`] so each test thread has independent context.
+///
+/// - **`tokio` feature + `async fn`**: prepends `#[tokio::test]` and wraps the
+///   body in [`Errare::run`] with [`Config::default()`], establishing a fresh
+///   task-local context scope for every test.
+///
+/// Because `set_global` uses a [`std::sync::OnceLock`], it can only be set once
+/// per process. The first test to run sets the global; subsequent tests' calls
+/// are silently ignored. All tests in the binary see the same global `Errare`
+/// instance, but each test gets independent context storage.
+///
+/// ```rust,ignore
+/// #[errare::test]
+/// fn my_test() {
+///     let e = errare::Errare::get_global().unwrap();
+///     let result = e
+///         .with_context("key", Box::new("value".to_string()), || {
+///             errare::Errare::get_global().unwrap().get_context::<String>("key").unwrap()
+///         })
+///         .unwrap();
+///     assert_eq!(result, "value");
+/// }
+/// ```
+#[doc(inline)]
+pub use errare_derive::test;

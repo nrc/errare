@@ -6,6 +6,7 @@ use syn::{DeriveInput, parse_macro_input};
 mod display;
 mod error;
 mod main_;
+mod test;
 
 /// See [`errare::Error`].
 #[proc_macro_derive(Error, attributes(display, noctor, ctor, from, subsets, subset_into))]
@@ -62,6 +63,15 @@ pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
 pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
     let _ = args;
     main_::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// See [`errare::test`].
+#[proc_macro_attribute]
+pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
+    let _ = args;
+    test::expand(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
