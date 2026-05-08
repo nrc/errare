@@ -6,7 +6,7 @@ pub mod context;
 mod macros;
 pub mod metadata;
 
-use std::any::Any;
+use std::{any::Any, sync::OnceLock};
 
 #[doc(inline)]
 pub use macros::*;
@@ -95,7 +95,17 @@ impl Errare {
 
         Ok(value)
     }
+
+    pub fn set_global(e: Errare) -> Result<(), ErrareError> {
+        GLOBAL_ERRARE.set(e).map_err(|_| ErrareError::Global)
+    }
+
+    pub fn get_global() -> Result<&'static Errare, ErrareError> {
+        GLOBAL_ERRARE.get().ok_or(ErrareError::Global)
+    }
 }
+
+static GLOBAL_ERRARE: OnceLock<Errare> = OnceLock::new();
 
 /// What kind of context is supported by errare.
 #[derive(Copy, Clone, Eq, PartialEq, Default, Debug)]
@@ -123,6 +133,8 @@ pub enum ErrareError {
     MissingContext(ContextKey),
     #[display("Error downcasting context value for `{0}`")]
     CastError(ContextKey),
+    #[display("Could not get or set a global or thread-local")]
+    Global,
 }
 
 impl<T> From<std::sync::PoisonError<T>> for ErrareError {
