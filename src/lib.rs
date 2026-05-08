@@ -1,17 +1,15 @@
+//! # Errare - an error handling library
+//!
+//! TODO docs
+
 pub mod context;
+mod macros;
 pub mod metadata;
 
 use std::any::Any;
 
 #[doc(inline)]
-pub use errare_derive::Display;
-#[doc(inline)]
-pub use errare_derive::Error;
-#[doc(inline)]
-pub use errare_derive::From;
-pub use errare_derive::main;
-#[doc(inline)]
-pub use errare_derive::subsets;
+pub use macros::*;
 
 #[derive(Debug)]
 pub struct Errare {

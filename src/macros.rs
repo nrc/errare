@@ -1,0 +1,738 @@
+/// Derives [`core::fmt::Display`] for a struct or enum.
+///
+/// # `#[display("...")]` attribute
+///
+/// Controls the display string. The argument is a standard Rust format string.
+///
+/// For **structs**, named fields are referenced by name and unnamed (tuple)
+/// fields by zero-based index:
+///
+/// ```rust
+/// use errare::Display;
+///
+/// #[derive(Display)]
+/// #[display("error {code}: {message}")]
+/// struct CodeError {
+///     code: u32,
+///     message: String,
+/// }
+///
+/// let e = CodeError { code: 404, message: "not found".to_string() };
+/// assert_eq!(format!("{e}"), "error 404: not found");
+///
+/// #[derive(Display)]
+/// #[display("value out of range: {0}")]
+/// struct RangeError(i64);
+///
+/// let e = RangeError(-5);
+/// assert_eq!(format!("{e}"), "value out of range: -5");
+/// ```
+///
+/// For **enums**, `#[display]` may appear either on the enum itself (one
+/// format string applied to all variants) or on individual variants, but not
+/// both. Variant fields are referenced the same way as struct fields.
+///
+/// ```rust
+/// use errare::Display;
+///
+/// #[derive(Display)]
+/// enum Status {
+///     #[display("ok")]
+///     Ok,
+///     #[display("failed: {reason}")]
+///     Failed { reason: String },
+///     #[display("code {0}")]
+///     Code(u32),
+/// }
+///
+/// assert_eq!(format!("{}", Status::Ok), "ok");
+/// assert_eq!(format!("{}", Status::Failed { reason: "oops".to_string() }), "failed: oops");
+/// assert_eq!(format!("{}", Status::Code(404)), "code 404");
+/// ```
+///
+/// # Default behaviour
+///
+/// Without `#[display]`, an item uses its name for the `Display` impl.
+///
+/// ```rust
+/// use errare::Display;
+///
+/// #[derive(Display)]
+/// struct Timeout;
+///
+/// #[derive(Display)]
+/// enum Direction { North, South }
+///
+/// assert_eq!(format!("{}", Timeout), "Timeout");
+/// assert_eq!(format!("{}", Direction::North), "North");
+/// assert_eq!(format!("{}", Direction::South), "South");
+/// ```
+#[doc(inline)]
+pub use errare_derive::Display;
+/// Derives [`core::error::Error`] and [`core::fmt::Display`] for a struct or enum.
+///
+/// The `Display` impl follows the same rules as [`derive(Display)`]: the
+/// `#[display("...")]` attribute controls formatting, and without it the type
+/// or variant name is used. See [`derive(Display)`] for full details.
+///
+/// # Constructor functions
+///
+/// A `pub fn new(...)` is generated for structs and a `pub fn variant_name(...)`
+/// (snake_case) is generated for each enum variant. Arguments match the fields
+/// of the struct or variant.
+///
+/// Numeric fields (`u8`–`u128`, `i8`–`i128`, `usize`, `isize`, `f32`, `f64`)
+/// use the plain field type. All other fields use `impl Into<FieldType>`, so
+/// callers can pass `&str` where `String` is expected, for example.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[display("not found: {id}")]
+/// struct NotFound {
+///     id: u32,
+/// }
+/// // generates: pub fn new(id: u32) -> Self
+///
+/// let err = NotFound::new(42);
+/// assert_eq!(format!("{err}"), "not found: 42");
+/// ```
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[display("error {code}: {message}")]
+/// struct CodeError {
+///     code: u32,
+///     message: String,
+/// }
+/// // generates: pub fn new(code: u32, message: impl Into<String>) -> Self
+///
+/// let err = CodeError::new(404, "not found");
+/// assert_eq!(format!("{err}"), "error 404: not found");
+/// ```
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// enum AppError {
+///     #[display("not found: {id}")]
+///     NotFound { id: u32 },
+///     #[display("timed out")]
+///     TimedOut,
+/// }
+/// // generates: pub fn not_found(id: u32) -> Self
+/// //            pub fn timed_out() -> Self
+///
+/// let err = AppError::not_found(42);
+/// assert_eq!(format!("{err}"), "not found: 42");
+///
+/// let err = AppError::timed_out();
+/// assert_eq!(format!("{err}"), "timed out");
+/// ```
+///
+/// # `#[noctor]` attribute
+///
+/// Suppresses constructor generation. On a struct or enum it suppresses all
+/// constructors; on an individual variant it suppresses only that variant's
+/// constructor.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[noctor]
+/// struct Manual {
+///     msg: String,
+/// } // no new() generated
+///
+/// #[derive(Debug, Error)]
+/// enum Mixed {
+///     #[noctor]
+///     Internal,  // no internal() generated
+///     Public,    // pub fn public() -> Self is generated
+/// }
+///
+/// let _ = Mixed::public();
+/// ```
+///
+/// # `#[ctor]` attribute
+///
+/// Generates an additional constructor alongside the default one. Combining
+/// `#[ctor]` and `#[noctor]` on the same item is a compile error.
+///
+/// `#[ctor]` takes field defaults using the same syntax as `#[from]`:
+/// `#[ctor(.field = expr)]` for named fields, `#[ctor(.N = expr)]` for positional
+/// fields. Non-numeric default values are passed through [`Into`].
+///
+/// **On a struct**: generates the normal `new(all_fields)` plus
+/// `with_defaults(non_defaulted_fields)` using the specified defaults for the
+/// remaining fields.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[ctor(.code = 0u32)]
+/// struct Request {
+///     msg: String,
+///     code: u32,
+/// }
+/// // generates: pub fn new(msg: impl Into<String>, code: u32) -> Self
+/// //            pub fn with_defaults(msg: impl Into<String>) -> Self  // .code = 0
+///
+/// let full = Request::new("test", 1u32);
+/// assert_eq!(full.code, 1);
+///
+/// let defaults = Request::with_defaults("test");
+/// assert_eq!(defaults.code, 0);
+/// ```
+///
+/// **On an enum variant**: generates the normal `foo(all_fields)` plus
+/// `foo_with_defaults(non_defaulted_fields)`.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// enum AppError {
+///     #[ctor(.code = 0u32)]
+///     Request { msg: String, code: u32 },
+/// }
+/// // generates: pub fn request(msg: impl Into<String>, code: u32) -> Self
+/// //            pub fn request_with_defaults(msg: impl Into<String>) -> Self
+///
+/// let r = AppError::request_with_defaults("test");
+/// assert!(matches!(r, AppError::Request { code: 0, .. }));
+/// ```
+///
+/// **On an enum**: generates a `new` function that constructs the named variant,
+/// applying the specified defaults. The variant name must come first in the
+/// attribute, before any field defaults. Only one enum-level `#[ctor]` is allowed.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[ctor(NotFound, .code = 404u32)]
+/// enum AppError {
+///     NotFound { msg: String, code: u32 },
+///     Other,
+/// }
+/// // generates: pub fn new(msg: impl Into<String>) -> Self
+/// //            (constructs AppError::NotFound { msg, code: 404 })
+/// //
+/// // per-variant constructors are still generated:
+/// // pub fn not_found(msg: impl Into<String>, code: u32) -> Self
+/// // pub fn other() -> Self
+///
+/// let e = AppError::new("page missing");
+/// assert!(matches!(e, AppError::NotFound { code: 404, .. }));
+/// ```
+///
+/// # `#[from]` attribute
+///
+/// Generates a [`core::convert::From`] impl. Applied to a struct, it goes on the
+/// struct itself; applied to an enum, it goes on individual variants.
+///
+/// For a **single-field** struct or variant, `From<FieldType>` is generated:
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[from]
+/// struct IoError(std::io::Error);
+/// // generates: impl From<std::io::Error> for IoError
+///
+/// #[derive(Debug, Error)]
+/// enum AppError {
+///     #[from]
+///     Io(std::io::Error),
+///     #[from]
+///     Parse { source: std::num::ParseIntError },
+/// }
+/// // generates: impl From<std::io::Error> for AppError
+/// //            impl From<std::num::ParseIntError> for AppError
+///
+/// let e: AppError = std::io::Error::other("disk full").into();
+/// assert!(matches!(e, AppError::Io(_)));
+///
+/// let e: AppError = "42a".parse::<i32>().unwrap_err().into();
+/// assert!(matches!(e, AppError::Parse { .. }));
+/// ```
+///
+/// For a **multi-field** struct or variant, `From<(T1, T2, ...)>` is generated
+/// with the tuple destructured into the fields:
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[from]
+/// struct Detailed(String, u32);
+/// // generates: impl From<(String, u32)> for Detailed
+///
+/// let err = Detailed::from(("oops".to_string(), 42));
+/// assert_eq!(err.0, "oops");
+/// assert_eq!(err.1, 42);
+/// ```
+///
+/// ## Defaults
+///
+/// `#[from(.field = expr)]` (named fields) or `#[from(.N = expr)]` (positional
+/// fields) supply a compile-time value for specific fields, removing them from
+/// the `From` type. Non-defaulted fields still determine the `From` type as
+/// above. At least one field must remain non-defaulted.
+///
+/// Non-numeric default values are passed through [`Into`] so literals like
+/// `"text"` work where `String` is expected. Numeric types (`u8`–`u128`,
+/// `i8`–`i128`, `usize`, `isize`, `f32`, `f64`) are used directly.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// enum AppError {
+///     // From<String>; code is always 404
+///     #[from(.code = 404)]
+///     NotFound { msg: String, code: u32 },
+///
+///     // From<u32>; label is always "unknown"
+///     #[from(.0 = "unknown")]
+///     Detailed(String, u32),
+/// }
+///
+/// let e: AppError = "page missing".to_string().into();
+/// assert!(matches!(&e, AppError::NotFound { code: 404, .. }));
+///
+/// let e: AppError = 503u32.into();
+/// assert!(matches!(e, AppError::Detailed(_, 503)));
+/// ```
+///
+/// Using `#[from]` on a unit struct or variant, or when all fields have
+/// defaults, is a compile error.
+///
+/// ## Explicit source type (`@Type`)
+///
+/// `#[from(@SomeType)]` generates `From<SomeType>` instead of deriving the
+/// source type from the field types. Non-defaulted fields are filled from
+/// the input using field access that mirrors the output layout:
+///
+/// - **Named fields**: `value.field_name` — `SomeType` must have a field of
+///   the same name.
+/// - **Unnamed (tuple) fields**: `value.0`, `value.1`, … — `SomeType` must
+///   support positional field access (i.e. be a tuple struct). Defaulted
+///   fields are skipped in the positional counter.
+///
+/// If all fields have defaults, the input argument is named `_value` (unused);
+/// the `From` impl still accepts `SomeType` but ignores the value.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// pub struct NamedSrc { pub msg: String, pub code: u32 }
+///
+/// #[derive(Debug, Error)]
+/// #[from(@NamedSrc)]
+/// struct MyError { msg: String, code: u32 }
+/// // generates: impl From<NamedSrc> for MyError
+/// //   { fn from(value: NamedSrc) -> Self { Self { msg: value.msg, code: value.code } } }
+///
+/// let src = NamedSrc { msg: "oops".to_string(), code: 1 };
+/// let e = MyError::from(src);
+/// assert_eq!(e.msg, "oops");
+/// assert_eq!(e.code, 1);
+/// ```
+///
+/// ```rust
+/// use errare::Error;
+///
+/// pub struct TupleSrc(pub String, pub u32);
+///
+/// #[derive(Debug, Error)]
+/// #[from(@TupleSrc, .1 = 404u32)]
+/// struct NotFound(String, u32);
+/// // field 1 is defaulted; positional counter skips it: value.0 → field 0, 404 → field 1
+/// // generates: impl From<TupleSrc> for NotFound
+///
+/// let src = TupleSrc("not found".to_string(), 0);
+/// let e = NotFound::from(src);
+/// assert_eq!(e.0, "not found");
+/// assert_eq!(e.1, 404);
+/// ```
+///
+/// ### Field references (`.a = @.b`)
+///
+/// `.a = @.b` maps output field `a` to input field `b`, where `b` is accessed as
+/// `value.b`. Both `a` and `b` can be a field name or a positional index.
+/// Field references are only valid inside `#[from(@Type, ...)]`.
+///
+/// Like expr defaults, field-reference-mapped output fields do not consume a
+/// slot in the positional counter; the counter advances only for fully
+/// auto-assigned (unmapped) unnamed fields.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// pub struct AltSrc { pub author: String, pub status: u32 }
+///
+/// #[derive(Debug, Error)]
+/// #[from(@AltSrc, .msg = @.author, .code = @.status)]
+/// struct Renamed { msg: String, code: u32 }
+/// // generates: Self { msg: value.author, code: value.status }
+///
+/// let src = AltSrc { author: "Alice".to_string(), status: 200 };
+/// let e = Renamed::from(src);
+/// assert_eq!(e.msg, "Alice");
+/// assert_eq!(e.code, 200);
+/// ```
+///
+/// ```rust
+/// use errare::Error;
+///
+/// pub struct Src3(pub String, pub u32, pub String);
+///
+/// #[derive(Debug, Error)]
+/// #[from(@Src3, .1 = @.2)]
+/// struct Rearranged(String, String, u32);
+/// // field 0: value.0 (auto, counter=0)
+/// // field 1: value.2 (field ref)
+/// // field 2: value.1 (auto, counter=1)
+///
+/// let src = Src3("a".to_string(), 42, "b".to_string());
+/// let e = Rearranged::from(src);
+/// assert_eq!(e.0, "a");
+/// assert_eq!(e.1, "b");
+/// assert_eq!(e.2, 42);
+/// ```
+///
+/// ## Function-call form (`fn_path(args...)`)
+///
+/// `#[from(fn_path(args...))]` generates a `From` impl whose body delegates to
+/// an external function. Each argument is either:
+///
+/// - `@Type` — a type that becomes part of the `From` input, replaced by
+///   `value` / `value.0`, `value.1`, … in the call.
+/// - An expression — passed verbatim in the function call.
+///
+/// The `From` input type is determined by the `@Type` arguments:
+///
+/// - **Zero** `@Type` args → `From<()>`, parameter named `_value`.
+/// - **One** `@Type` arg → `From<T>`, body passes `value` directly.
+/// - **Multiple** `@Type` args → `From<(T1, T2, ...)>`, body passes
+///   `value.0`, `value.1`, … in declaration order.
+///
+/// The attribute is allowed on structs and enums but **not** on enum variants;
+/// place it on the enum itself. Multiple fn-call attrs may appear on the same
+/// item and coexist with the existing `#[from]` / `#[from(@Type, ...)]` forms.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// fn wrap_io(e: std::io::Error) -> MyError { MyError::Io(e) }
+/// fn wrap_pair(s: String, n: u32) -> MyError { MyError::Pair(s, n) }
+/// fn make_default() -> MyError { MyError::Unknown }
+///
+/// #[derive(Debug, Error)]
+/// #[from(wrap_io(@std::io::Error))]
+/// #[from(wrap_pair(@String, @u32))]
+/// #[from(make_default())]
+/// enum MyError { Io(std::io::Error), Pair(String, u32), Unknown }
+///
+/// // generates:
+/// // impl From<std::io::Error> for MyError { fn from(value: …) -> Self { wrap_io(value) } }
+/// // impl From<(String, u32)>  for MyError { fn from(value: …) -> Self { wrap_pair(value.0, value.1) } }
+/// // impl From<()>             for MyError { fn from(_value: ()) -> Self { make_default() } }
+///
+/// let e: MyError = std::io::Error::other("oops").into();
+/// assert!(matches!(e, MyError::Io(_)));
+///
+/// let e: MyError = ("msg".to_string(), 42u32).into();
+/// assert!(matches!(e, MyError::Pair(_, 42)));
+///
+/// let e: MyError = ().into();
+/// assert!(matches!(e, MyError::Unknown));
+/// ```
+///
+/// # `#[subsets]` attribute
+///
+/// Generates `From<Self>` impls for a list of target types. Currently only
+/// supported on enums.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[subsets(Full)]
+/// enum Partial {
+///     Io(std::io::Error),
+///     Parse(std::num::ParseIntError),
+/// }
+///
+/// #[derive(Debug, Error)]
+/// enum Full {
+///     Io(std::io::Error),
+///     Parse(std::num::ParseIntError),
+///     Other(String),
+/// }
+/// // generates: impl From<Partial> for Full
+///
+/// let p = Partial::Io(std::io::Error::other("disk full"));
+/// let f = Full::from(p);
+/// assert!(matches!(f, Full::Io(_)));
+/// ```
+///
+/// For **enums**, each variant of `Self` is mapped to the identically-named
+/// variant in the target, forwarding all fields by position or name.
+///
+/// For **structs**, the struct's fields are forwarded positionally to a tuple
+/// variant in the target whose name matches the struct:
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[subsets(Full)]
+/// struct Io(std::io::Error);
+///
+/// #[derive(Debug, Error)]
+/// enum Full {
+///     Io(std::io::Error),
+///     Other,
+/// }
+/// // generates: impl From<Io> for Full { fn from(value: Io) -> Self { Self::Io(value.0) } }
+///
+/// let io = Io(std::io::Error::other("oops"));
+/// let full = Full::from(io);
+/// assert!(matches!(full, Full::Io(_)));
+/// ```
+///
+/// The target type must contain every variant required; a mismatch is a
+/// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
+///
+/// ## `into` variant instantiation expression
+///
+/// Each target may optionally be followed by `into VIE` to generate a `From`
+/// impl whose body is a single expression rather than a `match`. When `into`
+/// is used, any `#[subset_into]` attrs on the source variants are ignored.
+///
+/// The variant instantiation expression (VIE) has the same three forms as
+/// `#[subset_into]`: `Variant`, `Variant(args...)`, or
+/// `Variant { field: val, ... }`. Args may be:
+///
+/// - **`@`** — replaced by the input (`value`); valid for both struct and
+///   enum sources.
+/// - **`.f` or `@.f`** — replaced by `value.f` (field access); valid for
+///   struct sources only.
+/// - A **plain expression** — emitted verbatim.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[subsets(Outer into Wrapped(.msg, .code))]
+/// struct Inner { msg: String, code: u32 }
+///
+/// enum Outer { Wrapped(String, u32) }
+/// // generates: impl From<Inner> for Outer {
+/// //   fn from(value: Inner) -> Self { Outer::Wrapped(value.msg, value.code) }
+/// // }
+///
+/// let inner = Inner::new("hi", 42u32);
+/// let outer = Outer::from(inner);
+/// assert!(matches!(outer, Outer::Wrapped(_, 42)));
+/// ```
+///
+/// ```rust
+/// use errare::Error;
+///
+/// // Enum source — use @ to pass the whole value:
+/// #[derive(Debug, Error)]
+/// #[subsets(Container into Boxed(@), Direct)]
+/// enum Source { A(String), B }
+///
+/// enum Container { Boxed(Source) }
+/// enum Direct { A(String), B }
+///
+/// let s = Source::a("hi");
+/// let b = Container::from(s);
+/// assert!(matches!(b, Container::Boxed(Source::A(_))));
+///
+/// let s = Source::B;
+/// let d = Direct::from(s);
+/// assert!(matches!(d, Direct::B));
+/// ```
+///
+/// ## `#[subset_into]` per-variant control
+///
+/// Place `#[subset_into]` on an individual enum variant to override the default
+/// forwarding for that variant when generating the `From` impl.
+///
+/// - **Bare** `#[subset_into]` — same as the default: forward source fields to
+///   the identically-named target variant (with `.into()` on each field).
+/// - **Rename** `#[subset_into(OtherVariant)]` — forward source fields to a
+///   differently-named target variant (with `.into()`).
+/// - **Custom tuple** `#[subset_into(Variant(arg, ...))]` — construct the target
+///   variant with an explicit argument list.
+/// - **Custom named** `#[subset_into(Variant { field: arg, ... })]` — construct
+///   the target variant using struct-literal syntax.
+///
+/// In custom tuple and named forms, each argument is either:
+/// - A **field reference** (`.N` for positional, `.field` for named) — replaced
+///   by the corresponding bound variable from the source variant, with `.into()`
+///   applied.
+/// - A **plain expression** — emitted verbatim, without `.into()`.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// #[derive(Debug, Error)]
+/// #[subsets(Big)]
+/// enum Small {
+///     // rename: forward fields to Renamed with .into()
+///     #[subset_into(Renamed)]
+///     Item { code: u32 },
+///
+///     // field-ref: .0 → _0.into(), 99u32 verbatim
+///     #[subset_into(WithDefault(.0, 99u32))]
+///     Value(String),
+///
+///     // named field ref: .msg → msg.into(), .code → code.into()
+///     #[subset_into(Pair(.msg, .code))]
+///     Named { msg: String, code: u32 },
+/// }
+///
+/// #[derive(Debug, Error)]
+/// enum Big {
+///     Renamed { code: u32 },
+///     WithDefault(String, u32),
+///     Pair(String, u32),
+///     Extra,
+/// }
+///
+/// let s = Small::value("hello");
+/// let b = Big::from(s);
+/// assert!(matches!(b, Big::WithDefault(_, 99)));
+/// ```
+#[doc(inline)]
+pub use errare_derive::Error;
+/// Derives [`core::convert::From`] impls for a struct or enum.
+///
+/// This is the standalone form of the `#[from]` helper attribute that is also
+/// available on [`derive(Error)`]. Use it when you need `From` impls but do not
+/// want the full `derive(Error)` derivation.
+///
+/// All forms of `#[from]` are supported — bare, defaults, explicit source type,
+/// field references, and the function-call form. The rules are identical to those
+/// documented under the `#[from]` attribute section of [`derive(Error)`].
+///
+/// ```rust
+/// use errare::From;
+///
+/// #[derive(From)]
+/// #[from]
+/// struct Wrapper(String);
+/// // generates: impl From<String> for Wrapper
+///
+/// let w = Wrapper::from("hello".to_string());
+/// assert_eq!(w.0, "hello");
+/// ```
+///
+/// ```rust
+/// use errare::From;
+///
+/// #[derive(From)]
+/// pub enum MyEnum {
+///     #[from]
+///     Str(String),
+///     #[from]
+///     Num(u32),
+/// }
+///
+/// let e: MyEnum = "test".to_string().into();
+/// assert!(matches!(e, MyEnum::Str(_)));
+///
+/// let e: MyEnum = 42u32.into();
+/// assert!(matches!(e, MyEnum::Num(42)));
+/// ```
+#[doc(inline)]
+pub use errare_derive::From;
+/// Marks a `main` function as the errare entry point.
+///
+/// With the `tokio` feature, applies `#[tokio::main]` and wraps the body in
+/// [`Errare::run`] with [`Config::default()`], establishing the Tokio
+/// task-local context. Without the `tokio` feature, the function is kept as a
+/// plain synchronous `main` and [`Errare::init`] is called at the start of the
+/// body with the default config.
+///
+/// ```rust,ignore
+/// // With the `tokio` feature:
+/// #[errare::main]
+/// async fn main() {
+///     // tokio runtime and errare context are both available here
+/// }
+///
+/// // Without the `tokio` feature:
+/// #[errare::main]
+/// fn main() {
+///     // errare::Errare::init(Config::default()) is called automatically
+/// }
+/// ```
+#[doc(inline)]
+pub use errare_derive::main;
+/// Generates [`From<Self>`] impls for a list of target types.
+///
+/// This is the standalone form of the `#[subsets(...)]` helper attribute that is
+/// also available on [`derive(Error)`]. Use it when you need `From<Self> for
+/// Target` impls but do not want the full [`derive(Error)`] derivation.
+///
+/// The attribute takes a comma-separated list of target types. The rules for
+/// what gets generated are identical to those documented on [`derive(Error)`]:
+///
+/// - **Enums**: each variant is matched by name and its fields forwarded to the
+///   identically-named variant in the target.
+/// - **Structs**: all fields are forwarded positionally to a tuple variant in
+///   the target whose name matches the struct.
+///
+/// The `into VIE` and `#[subset_into]` forms described under [`derive(Error)`]
+/// are also supported.
+///
+/// ```rust
+/// use errare::subsets;
+///
+/// #[subsets(Full)]
+/// enum Partial {
+///     A(String),
+///     B(u32),
+/// }
+///
+/// enum Full {
+///     A(String),
+///     B(u32),
+///     C,
+/// }
+/// // generates: impl From<Partial> for Full
+///
+/// let p = Partial::A("hello".to_string());
+/// let f = Full::from(p);
+/// assert!(matches!(f, Full::A(_)));
+/// ```
+///
+/// ```rust
+/// use errare::subsets;
+///
+/// #[subsets(Outer into Wrapped(.msg, .code))]
+/// struct Inner { pub msg: String, pub code: u32 }
+///
+/// enum Outer { Wrapped(String, u32) }
+///
+/// let inner = Inner { msg: "hi".to_string(), code: 42 };
+/// let outer = Outer::from(inner);
+/// assert!(matches!(outer, Outer::Wrapped(_, 42)));
+/// ```
+#[doc(inline)]
+pub use errare_derive::subsets;
