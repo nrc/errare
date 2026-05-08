@@ -5,7 +5,7 @@ use syn::ItemFn;
 pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let mut func: ItemFn = syn::parse2(input)?;
 
-    if cfg!(feature = "tokio") {
+    if cfg!(feature = "tokio") && func.sig.asyncness.is_some() {
         let body = func.block.clone();
         let new_block: syn::Block = syn::parse_quote! {
             {
