@@ -1,10 +1,15 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Attribute, DeriveInput, Error, Expr, Index, Meta, Result, punctuated::Punctuated};
+use syn::{
+    Attribute, DeriveInput, Error, Expr, Ident, Index, Meta, Result, punctuated::Punctuated,
+};
+
+use super::super::util::context_ref_tokens;
 
 enum FnCallArg {
     Type(syn::Path),
     Expr(Expr),
+    ContextRef(Ident),
 }
 
 pub(super) struct FnCallAttrArgs {
@@ -17,6 +22,11 @@ impl syn::parse::Parse for FnCallArg {
         if input.peek(syn::Token![@]) {
             let _: syn::Token![@] = input.parse()?;
             Ok(FnCallArg::Type(input.parse()?))
+        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
+            let _: syn::Token![*] = input.parse()?;
+            let _: syn::Token![.] = input.parse()?;
+            let key: Ident = input.parse()?;
+            Ok(FnCallArg::ContextRef(key))
         } else {
             Ok(FnCallArg::Expr(input.parse()?))
         }
@@ -133,6 +143,7 @@ pub(super) fn build_fn_call_from(fc: &FnCallAttrArgs, input: &DeriveInput) -> To
                 ts
             }
             FnCallArg::Expr(expr) => quote! { #expr },
+            FnCallArg::ContextRef(key) => context_ref_tokens(key),
         })
         .collect();
 

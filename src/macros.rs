@@ -166,7 +166,8 @@ pub use errare_derive::Display;
 ///
 /// `#[ctor]` takes field defaults using the same syntax as `#[from]`:
 /// `#[ctor(.field = expr)]` for named fields, `#[ctor(.N = expr)]` for positional
-/// fields. Non-numeric default values are passed through [`Into`].
+/// fields. Non-numeric default values are passed through [`Into`]. The `*.key`
+/// context-lookup syntax is also valid as a default value (see below).
 ///
 /// **On a struct**: generates the normal `new(all_fields)` plus
 /// `with_defaults(non_defaulted_fields)` using the specified defaults for the
@@ -231,6 +232,41 @@ pub use errare_derive::Display;
 ///
 /// let e = AppError::new("page missing");
 /// assert!(matches!(e, AppError::NotFound { code: 404, .. }));
+/// ```
+///
+/// # Context-lookup values (`*.id`)
+///
+/// In any position that accepts an expression or a read field reference
+/// (`.field`), `*.key` may also be written. It expands to:
+///
+/// ```text
+/// errare::Errare::get_global().unwrap().get_context("key").unwrap()
+/// ```
+///
+/// The return type is inferred from the field being assigned. This is valid in:
+/// `#[ctor(.field = *.key)]`, `#[from(.field = *.key)]`,
+/// `#[from(@Type, .field = *.key)]`, `#[from(fn(*.key, @Type))]`,
+/// `#[subset_into(Variant(*.key, .field))]`, and
+/// `#[subsets(Target into Variant(*.key, .field))]`.
+///
+/// ```rust
+/// use errare::Error;
+///
+/// let e = errare::Errare::init(errare::Config::default()).unwrap();
+/// errare::Errare::set_global(e).unwrap();
+/// let e = errare::Errare::get_global().unwrap();
+///
+/// #[derive(Debug, Error)]
+/// #[ctor(.op = *.operation)]
+/// struct Request {
+///     msg: String,
+///     op: String,
+/// }
+///
+/// let err = e.with_context("operation", Box::new("upload".to_string()), || {
+///     Request::with_defaults("failed")
+/// }).unwrap();
+/// assert_eq!(err.op, "upload");
 /// ```
 ///
 /// # `#[from]` attribute
@@ -315,6 +351,31 @@ pub use errare_derive::Display;
 ///
 /// Using `#[from]` on a unit struct or variant, or when all fields have
 /// defaults, is a compile error.
+///
+/// `*.key` (context lookup) is also valid as a default value. The field is
+/// filled from context at conversion time rather than from the `From` input:
+///
+/// ```rust
+/// use errare::Error;
+///
+/// let e = errare::Errare::init(errare::Config::default()).unwrap();
+/// errare::Errare::set_global(e).unwrap();
+/// let e = errare::Errare::get_global().unwrap();
+///
+/// #[derive(Debug, Error)]
+/// #[from(.op = *.operation)]
+/// struct Request {
+///     msg: String,
+///     op: String,
+/// }
+/// // generates: impl From<String> for Request
+/// //   { fn from(value: String) -> Self { Self { msg: value, op: get_context("operation") } } }
+///
+/// let err = e.with_context("operation", Box::new("download".to_string()), || {
+///     Request::from("failed".to_string())
+/// }).unwrap();
+/// assert_eq!(err.op, "download");
+/// ```
 ///
 /// ## Explicit source type (`@Type`)
 ///
@@ -418,6 +479,7 @@ pub use errare_derive::Display;
 /// - `@Type` — a type that becomes part of the `From` input, replaced by
 ///   `value` / `value.0`, `value.1`, … in the call.
 /// - An expression — passed verbatim in the function call.
+/// - `*.key` — a context lookup, expanded at conversion time.
 ///
 /// The `From` input type is determined by the `@Type` arguments:
 ///
@@ -529,6 +591,7 @@ pub use errare_derive::Display;
 /// - **`.f` or `@.f`** — replaced by `value.f` (field access); valid for
 ///   struct sources only.
 /// - A **plain expression** — emitted verbatim.
+/// - **`*.key`** — a context lookup, expanded at conversion time.
 ///
 /// ```rust
 /// use errare::Error;
@@ -586,6 +649,7 @@ pub use errare_derive::Display;
 ///   by the corresponding bound variable from the source variant, with `.into()`
 ///   applied.
 /// - A **plain expression** — emitted verbatim, without `.into()`.
+/// - **`*.key`** — a context lookup, expanded without `.into()`.
 ///
 /// ```rust
 /// use errare::Error;

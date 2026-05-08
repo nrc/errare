@@ -5,7 +5,7 @@ use syn::{
     punctuated::Punctuated,
 };
 
-use super::util::{FromDefaultKey, unnamed_field_var};
+use super::util::{FromDefaultKey, context_ref_tokens, unnamed_field_var};
 
 mod kw {
     syn::custom_keyword!(into);
@@ -22,6 +22,7 @@ pub(crate) enum IntoVieArg {
     InputValue,
     FieldAccess(FromDefaultKey, Span),
     Expr(Expr),
+    ContextRef(Ident),
 }
 
 impl syn::parse::Parse for IntoVieArg {
@@ -39,6 +40,11 @@ impl syn::parse::Parse for IntoVieArg {
             let _: syn::Token![.] = input.parse()?;
             let (key, span) = parse_key_with_span(input)?;
             Ok(IntoVieArg::FieldAccess(key, span))
+        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
+            let _: syn::Token![*] = input.parse()?;
+            let _: syn::Token![.] = input.parse()?;
+            let key: Ident = input.parse()?;
+            Ok(IntoVieArg::ContextRef(key))
         } else {
             Ok(IntoVieArg::Expr(input.parse()?))
         }
@@ -108,7 +114,7 @@ impl syn::parse::Parse for IntoVie {
 }
 
 fn vie_uses_input(vie: &IntoVie) -> bool {
-    let uses = |a: &IntoVieArg| !matches!(a, IntoVieArg::Expr(_));
+    let uses = |a: &IntoVieArg| !matches!(a, IntoVieArg::Expr(_) | IntoVieArg::ContextRef(_));
     match &vie.fields {
         IntoVieFields::Unit => false,
         IntoVieFields::Tuple(args) => args.iter().any(uses),
@@ -136,6 +142,7 @@ fn emit_into_vie_arg(arg: &IntoVieArg, is_struct: bool) -> Result<TokenStream2> 
             })
         }
         IntoVieArg::Expr(expr) => Ok(quote! { #expr }),
+        IntoVieArg::ContextRef(key) => Ok(context_ref_tokens(key)),
     }
 }
 
@@ -213,6 +220,7 @@ impl syn::parse::Parse for SubsetsEntry {
 pub(crate) enum SubsetIntoArg {
     FieldRef(FromDefaultKey),
     Expr(Expr),
+    ContextRef(Ident),
 }
 
 impl syn::parse::Parse for SubsetIntoArg {
@@ -226,6 +234,11 @@ impl syn::parse::Parse for SubsetIntoArg {
                 FromDefaultKey::Named(input.parse()?)
             };
             Ok(SubsetIntoArg::FieldRef(key))
+        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
+            let _: syn::Token![*] = input.parse()?;
+            let _: syn::Token![.] = input.parse()?;
+            let key: Ident = input.parse()?;
+            Ok(SubsetIntoArg::ContextRef(key))
         } else {
             Ok(SubsetIntoArg::Expr(input.parse()?))
         }
@@ -324,6 +337,7 @@ fn emit_arg(arg: &SubsetIntoArg) -> TokenStream2 {
         }
         SubsetIntoArg::FieldRef(FromDefaultKey::Named(name)) => quote! { #name.into() },
         SubsetIntoArg::Expr(expr) => quote! { #expr },
+        SubsetIntoArg::ContextRef(key) => context_ref_tokens(key),
     }
 }
 

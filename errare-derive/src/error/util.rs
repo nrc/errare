@@ -15,6 +15,7 @@ pub enum FromDefaultKey {
 pub enum FromDefaultValue {
     Expr(Expr),
     FieldRef(FromDefaultKey),
+    ContextRef(Ident),
 }
 
 impl syn::parse::Parse for FromDefault {
@@ -39,6 +40,11 @@ impl syn::parse::Parse for FromDefault {
                 FromDefaultKey::Named(input.parse()?)
             };
             FromDefaultValue::FieldRef(ref_key)
+        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
+            let _: syn::Token![*] = input.parse()?;
+            let _: syn::Token![.] = input.parse()?;
+            let ctx_key: Ident = input.parse()?;
+            FromDefaultValue::ContextRef(ctx_key)
         } else {
             FromDefaultValue::Expr(input.parse()?)
         };
@@ -47,25 +53,7 @@ impl syn::parse::Parse for FromDefault {
 }
 
 impl FromDefault {
-    /// Returns the `Expr` value if this entry matches `name`. Used by ctor generation,
-    /// which never encounters field refs.
-    pub fn for_name(&self, name: &Ident) -> Option<&Expr> {
-        match (&self.key, &self.value) {
-            (FromDefaultKey::Named(n), FromDefaultValue::Expr(e)) if n == name => Some(e),
-            _ => None,
-        }
-    }
-
-    /// Returns the `Expr` value if this entry matches `index`. Used by ctor generation,
-    /// which never encounters field refs.
-    pub fn for_index(&self, index: usize) -> Option<&Expr> {
-        match (&self.key, &self.value) {
-            (FromDefaultKey::Index(i), FromDefaultValue::Expr(e)) if *i == index => Some(e),
-            _ => None,
-        }
-    }
-
-    /// Returns the full value (expr or field ref) if this entry matches `name`.
+    /// Returns the full value if this entry matches `name`.
     pub fn value_for_name(&self, name: &Ident) -> Option<&FromDefaultValue> {
         match &self.key {
             FromDefaultKey::Named(n) if n == name => Some(&self.value),
@@ -113,4 +101,9 @@ pub fn apply_default(expr: &Expr, ty: &Type) -> TokenStream2 {
     } else {
         quote! { ::core::convert::Into::<#ty>::into(#expr) }
     }
+}
+
+pub fn context_ref_tokens(key: &Ident) -> TokenStream2 {
+    let key_str = key.to_string();
+    quote! { ::errare::Errare::get_global().unwrap().get_context(#key_str).unwrap() }
 }

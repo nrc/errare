@@ -74,7 +74,6 @@ TODO:
 
 ## Features TODO
 
-- helper functions and macros to stash Errare object in a global
 - allow using context in error macros
 - share decls of variants for enum subsetting
 - tracing integration - in ctor and from impls

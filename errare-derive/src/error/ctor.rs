@@ -5,7 +5,10 @@ use syn::{
     Type, punctuated::Punctuated,
 };
 
-use super::util::{FromDefault, apply_default, is_numeric, self_prefix, unnamed_field_var};
+use super::util::{
+    FromDefault, FromDefaultValue, apply_default, context_ref_tokens, is_numeric, self_prefix,
+    unnamed_field_var,
+};
 
 fn has_noctor(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("noctor"))
@@ -162,9 +165,11 @@ fn named_ctor_with_defaults_parts(
         .named
         .iter()
         .filter(|f| {
-            defaults
-                .iter()
-                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+            let fname = f.ident.as_ref().unwrap();
+            !matches!(
+                defaults.iter().find_map(|d| d.value_for_name(fname)),
+                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
+            )
         })
         .map(|f| ctor_param(f.ident.as_ref().unwrap(), &f.ty))
         .collect();
@@ -173,12 +178,19 @@ fn named_ctor_with_defaults_parts(
         .iter()
         .map(|f| {
             let fname = f.ident.as_ref().unwrap();
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
-                let init = apply_default(expr, &f.ty);
-                quote! { #fname: #init }
-            } else {
-                let val = ctor_expr(fname, &f.ty);
-                quote! { #fname: #val }
+            match defaults.iter().find_map(|d| d.value_for_name(fname)) {
+                Some(FromDefaultValue::Expr(expr)) => {
+                    let init = apply_default(expr, &f.ty);
+                    quote! { #fname: #init }
+                }
+                Some(FromDefaultValue::ContextRef(key)) => {
+                    let ctx = context_ref_tokens(key);
+                    quote! { #fname: #ctx }
+                }
+                _ => {
+                    let val = ctor_expr(fname, &f.ty);
+                    quote! { #fname: #val }
+                }
             }
         })
         .collect();
@@ -195,16 +207,18 @@ fn unnamed_ctor_with_defaults_parts(
         .unnamed
         .iter()
         .enumerate()
-        .map(|(i, f)| {
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
-                apply_default(expr, &f.ty)
-            } else {
-                let var = unnamed_field_var(param_counter);
-                param_counter += 1;
-                params.push(ctor_param(&var, &f.ty));
-                ctor_expr(&var, &f.ty)
-            }
-        })
+        .map(
+            |(i, f)| match defaults.iter().find_map(|d| d.value_for_index(i)) {
+                Some(FromDefaultValue::Expr(expr)) => apply_default(expr, &f.ty),
+                Some(FromDefaultValue::ContextRef(key)) => context_ref_tokens(key),
+                _ => {
+                    let var = unnamed_field_var(param_counter);
+                    param_counter += 1;
+                    params.push(ctor_param(&var, &f.ty));
+                    ctor_expr(&var, &f.ty)
+                }
+            },
+        )
         .collect();
     (params, exprs)
 }

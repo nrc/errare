@@ -11,7 +11,8 @@ use syn::{
 };
 
 use super::util::{
-    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, self_prefix, unnamed_field_var,
+    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens, self_prefix,
+    unnamed_field_var,
 };
 
 struct FromAttrArgs {
@@ -90,9 +91,11 @@ fn named_from_parts(
         .named
         .iter()
         .filter(|f| {
-            defaults
-                .iter()
-                .all(|d| d.for_name(f.ident.as_ref().unwrap()).is_none())
+            let fname = f.ident.as_ref().unwrap();
+            !matches!(
+                defaults.iter().find_map(|d| d.value_for_name(fname)),
+                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
+            )
         })
         .collect();
 
@@ -124,13 +127,22 @@ fn named_from_parts(
         .map(|f| {
             let fname = f.ident.as_ref().unwrap();
             let ty = &f.ty;
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_name(fname)) {
-                let init = apply_default(expr, ty);
-                quote! { #fname: #init }
-            } else if is_single {
-                quote! { #fname: value }
-            } else {
-                quote! { #fname }
+            match defaults.iter().find_map(|d| d.value_for_name(fname)) {
+                Some(FromDefaultValue::Expr(expr)) => {
+                    let init = apply_default(expr, ty);
+                    quote! { #fname: #init }
+                }
+                Some(FromDefaultValue::ContextRef(key)) => {
+                    let ctx = context_ref_tokens(key);
+                    quote! { #fname: #ctx }
+                }
+                _ => {
+                    if is_single {
+                        quote! { #fname: value }
+                    } else {
+                        quote! { #fname }
+                    }
+                }
             }
         })
         .collect();
@@ -144,19 +156,25 @@ fn unnamed_from_parts(
     attr: &Attribute,
 ) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
     let mut from_counter = 0usize;
-    let field_data: Vec<(Option<Ident>, Option<&syn::Expr>, &Type)> = unnamed
+    let field_data: Vec<(Option<Ident>, Option<TokenStream2>, &Type)> = unnamed
         .unnamed
         .iter()
         .enumerate()
-        .map(|(i, f)| {
-            if let Some(expr) = defaults.iter().find_map(|d| d.for_index(i)) {
-                (None, Some(expr), &f.ty)
-            } else {
-                let var = unnamed_field_var(from_counter);
-                from_counter += 1;
-                (Some(var), None, &f.ty)
-            }
-        })
+        .map(
+            |(i, f)| match defaults.iter().find_map(|d| d.value_for_index(i)) {
+                Some(FromDefaultValue::Expr(expr)) => {
+                    (None, Some(apply_default(expr, &f.ty)), &f.ty)
+                }
+                Some(FromDefaultValue::ContextRef(key)) => {
+                    (None, Some(context_ref_tokens(key)), &f.ty)
+                }
+                _ => {
+                    let var = unnamed_field_var(from_counter);
+                    from_counter += 1;
+                    (Some(var), None, &f.ty)
+                }
+            },
+        )
         .collect();
 
     let from_fields: Vec<(&Ident, &Type)> = field_data
@@ -185,9 +203,9 @@ fn unnamed_from_parts(
     let is_single = from_fields.len() == 1;
     let exprs: Vec<TokenStream2> = field_data
         .iter()
-        .map(|(var, default_expr, ty)| {
-            if let Some(expr) = default_expr {
-                apply_default(expr, ty)
+        .map(|(var, default_tokens, _ty)| {
+            if let Some(ts) = default_tokens {
+                ts.clone()
             } else if is_single {
                 quote! { value }
             } else {
@@ -248,6 +266,10 @@ fn named_from_parts_explicit(named: &FieldsNamed, defaults: &[FromDefault]) -> V
                     let acc = field_key_access(key);
                     quote! { #fname: value.#acc }
                 }
+                Some(FromDefaultValue::ContextRef(key)) => {
+                    let ctx = context_ref_tokens(key);
+                    quote! { #fname: #ctx }
+                }
                 None => quote! { #fname: value.#fname },
             }
         })
@@ -270,6 +292,7 @@ fn unnamed_from_parts_explicit(
                     let acc = field_key_access(key);
                     quote! { value.#acc }
                 }
+                Some(FromDefaultValue::ContextRef(key)) => context_ref_tokens(key),
                 None => {
                     let idx = Index::from(counter);
                     counter += 1;
@@ -288,13 +311,13 @@ fn has_non_defaulted_fields(fields: &Fields, defaults: &[FromDefault]) -> bool {
                 defaults
                     .iter()
                     .find_map(|d| d.value_for_name(f.ident.as_ref().unwrap())),
-                Some(FromDefaultValue::Expr(_))
+                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
             )
         }),
         Fields::Unnamed(unnamed) => unnamed.unnamed.iter().enumerate().any(|(i, _)| {
             !matches!(
                 defaults.iter().find_map(|d| d.value_for_index(i)),
-                Some(FromDefaultValue::Expr(_))
+                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
             )
         }),
     }

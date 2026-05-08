@@ -114,9 +114,10 @@ pub enum Context {
     /// No context and ignore calls to save into context.
     Ignore,
     Global,
-    #[default]
+    #[cfg_attr(not(feature = "tokio"), default)]
     ThreadLocal,
     #[cfg(feature = "tokio")]
+    #[default]
     TokioTaskLocal,
 }
 
