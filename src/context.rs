@@ -128,7 +128,7 @@ mod test {
         })
         .unwrap();
 
-        e.with_context("tl_foo", Box::new("world"), || {
+        e.with_context(Some(("tl_foo", Box::new("world") as ContextValue)), || {
             let world: &'static str = e.get_context("tl_foo").unwrap();
             assert_eq!(world, "world");
             e.get_context::<&'static str>("tl_bar").unwrap_err();
@@ -167,7 +167,7 @@ mod test {
         })
         .unwrap();
 
-        e.with_context("foo", Box::new("hello"), || {
+        e.with_context(Some(("foo", Box::new("hello") as ContextValue)), || {
             let hello: &'static str = e.get_context("foo").unwrap();
             assert_eq!(hello, "hello");
             e.get_context::<&'static str>("bar").unwrap_err();

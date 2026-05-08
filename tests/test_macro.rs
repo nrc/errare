@@ -18,9 +18,13 @@ fn test_macro_second_test() {
 fn test_macro_with_context() {
     let e = errare::Errare::get_global().unwrap();
     let result = e
-        .with_context("test_key", Box::new("hello".to_string()), || {
-            e.get_context::<String>("test_key").unwrap()
-        })
+        .with_context(
+            [(
+                "test_key",
+                Box::new("hello".to_string()) as errare::ContextValue,
+            )],
+            || e.get_context::<String>("test_key").unwrap(),
+        )
         .unwrap();
     assert_eq!(result, "hello");
 }
@@ -46,9 +50,13 @@ pub struct TestOp {
 fn test_macro_context_ref_syntax() {
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("upload".to_string()), || {
-            TestOp::with_defaults("failed")
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("upload".to_string()) as errare::ContextValue,
+            )],
+            || TestOp::with_defaults("failed"),
+        )
         .unwrap();
     assert_eq!(err.op, "upload");
     assert_eq!(err.msg, "failed");

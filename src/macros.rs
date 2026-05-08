@@ -263,7 +263,7 @@ pub use errare_derive::Display;
 ///     op: String,
 /// }
 ///
-/// let err = e.with_context("operation", Box::new("upload".to_string()), || {
+/// let err = e.with_context([("operation", Box::new("upload".to_string()) as errare::ContextValue)], || {
 ///     Request::with_defaults("failed")
 /// }).unwrap();
 /// assert_eq!(err.op, "upload");
@@ -371,7 +371,7 @@ pub use errare_derive::Display;
 /// // generates: impl From<String> for Request
 /// //   { fn from(value: String) -> Self { Self { msg: value, op: get_context("operation") } } }
 ///
-/// let err = e.with_context("operation", Box::new("download".to_string()), || {
+/// let err = e.with_context([("operation", Box::new("download".to_string()) as errare::ContextValue)], || {
 ///     Request::from("failed".to_string())
 /// }).unwrap();
 /// assert_eq!(err.op, "download");
@@ -825,7 +825,7 @@ pub use errare_derive::subsets;
 /// fn my_test() {
 ///     let e = errare::Errare::get_global().unwrap();
 ///     let result = e
-///         .with_context("key", Box::new("value".to_string()), || {
+///         .with_context([("key", Box::new("value".to_string()) as errare::ContextValue)], || {
 ///             errare::Errare::get_global().unwrap().get_context::<String>("key").unwrap()
 ///         })
 ///         .unwrap();

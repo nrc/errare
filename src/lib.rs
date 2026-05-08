@@ -60,21 +60,26 @@ impl Errare {
     /// Execute `f` with some data saved to errare's context.
     pub fn with_context<T>(
         &self,
-        key: ContextKey,
-        value: ContextValue,
+        values: impl IntoIterator<Item = (ContextKey, ContextValue)>,
         f: impl FnOnce() -> T,
     ) -> Result<T, ErrareError> {
         // add context
-        let to_restore = self.config.context.add(key, value)?;
+        let to_restore: Result<Vec<(ContextKey, Option<ContextValue>)>, _> = values
+            .into_iter()
+            .map(|(k, v)| self.config.context.add(k, v).map(|v| (k, v)))
+            .collect();
+        let to_restore = to_restore?;
 
         let result = f();
 
-        // remove context and restore context
-        if let Some(to_restore) = to_restore {
-            self.config.context.add(key, to_restore)?;
-        } else {
-            self.config.context.remove(key)?;
-        };
+        // remove and restore context
+        to_restore.into_iter().try_for_each(|(k, v)| {
+            match v {
+                Some(v) => self.config.context.add(k, v),
+                None => self.config.context.remove(k),
+            }
+            .map(|_| ())
+        })?;
 
         Ok(result)
     }
@@ -168,4 +173,13 @@ impl Default for Config {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[macro_export]
+macro_rules! with_context {
+    ($($key:ident = $value:expr),* => $body:block) => {{
+        let er = Errare::get_global().unwrap();
+        er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
+            .unwrap()
+    }};
 }

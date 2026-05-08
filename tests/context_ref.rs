@@ -1,4 +1,4 @@
-use errare::Error;
+use errare::{Errare, Error};
 
 fn setup() {
     static INIT: std::sync::Once = std::sync::Once::new();
@@ -22,9 +22,13 @@ fn ctor_context_ref_named() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("upload".to_string()), || {
-            CtorNamed::with_defaults("failed")
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("upload".to_string()) as errare::ContextValue,
+            )],
+            || CtorNamed::with_defaults("failed"),
+        )
         .unwrap();
     assert_eq!(err.op, "upload");
     assert_eq!(err.msg, "failed");
@@ -39,9 +43,13 @@ fn ctor_context_ref_tuple() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("export".to_string()), || {
-            CtorTuple::with_defaults("msg")
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("export".to_string()) as errare::ContextValue,
+            )],
+            || CtorTuple::with_defaults("msg"),
+        )
         .unwrap();
     assert_eq!(err.1, "export");
 }
@@ -60,9 +68,13 @@ fn from_context_ref_named() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("download".to_string()), || {
-            FromNamed::from("disk full".to_string())
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("download".to_string()) as errare::ContextValue,
+            )],
+            || FromNamed::from("disk full".to_string()),
+        )
         .unwrap();
     assert_eq!(err.op, "download");
     assert_eq!(err.msg, "disk full");
@@ -79,9 +91,13 @@ fn from_context_ref_enum_variant() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("list".to_string()), || {
-            FromEnum::from("timeout".to_string())
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("list".to_string()) as errare::ContextValue,
+            )],
+            || FromEnum::from("timeout".to_string()),
+        )
         .unwrap();
     assert!(matches!(&err, FromEnum::Request { op, .. } if op == "list"));
 }
@@ -104,11 +120,17 @@ fn from_explicit_context_ref() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("sync".to_string()), || {
-            ExplicitCtx::from(Src {
-                msg: "connection lost".to_string(),
-            })
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("sync".to_string()) as errare::ContextValue,
+            )],
+            || {
+                ExplicitCtx::from(Src {
+                    msg: "connection lost".to_string(),
+                })
+            },
+        )
         .unwrap();
     assert_eq!(err.msg, "connection lost");
     assert_eq!(err.op, "sync");
@@ -133,9 +155,13 @@ fn from_fn_call_context_ref() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("export".to_string()), || {
-            FnCallCtx::from("send failed".to_string())
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("export".to_string()) as errare::ContextValue,
+            )],
+            || FnCallCtx::from("send failed".to_string()),
+        )
         .unwrap();
     assert_eq!(err.op, "export");
     assert_eq!(err.msg, "send failed");
@@ -158,9 +184,13 @@ fn from_fn_call_context_ref_reversed() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let err = e
-        .with_context("operation", Box::new("export".to_string()), || {
-            FnCallCtx2::from("send failed".to_string())
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("export".to_string()) as errare::ContextValue,
+            )],
+            || FnCallCtx2::from("send failed".to_string()),
+        )
         .unwrap();
     assert_eq!(err.op, "export");
     assert_eq!(err.msg, "send failed");
@@ -188,9 +218,13 @@ fn subset_into_context_ref() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let full = e
-        .with_context("operation", Box::new("connect".to_string()), || {
-            FullError::from(SmallError::conn("refused"))
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("connect".to_string()) as errare::ContextValue,
+            )],
+            || FullError::from(SmallError::conn("refused")),
+        )
         .unwrap();
     assert!(matches!(&full, FullError::Network(op, _) if op == "connect"));
 }
@@ -210,9 +244,26 @@ fn subsets_into_vie_context_ref() {
     setup();
     let e = errare::Errare::get_global().unwrap();
     let w = e
-        .with_context("operation", Box::new("wrap".to_string()), || {
-            Wrapper::from(Source("data".to_string()))
-        })
+        .with_context(
+            [(
+                "operation",
+                Box::new("wrap".to_string()) as errare::ContextValue,
+            )],
+            || Wrapper::from(Source("data".to_string())),
+        )
         .unwrap();
     assert!(matches!(&w, Wrapper::Boxed(op, _) if op == "wrap"));
+}
+
+// Test `with_context`
+
+#[errare::test]
+fn with_context() {
+    errare::with_context!(foo = 42u32, bar = "hello" => {
+        let e = Errare::get_global().unwrap();
+        let foo: u32 = e.get_context("foo").unwrap();
+        assert_eq!(foo, 42);
+        let bar: &str = e.get_context("bar").unwrap();
+        assert_eq!(bar, "hello");
+    })
 }
