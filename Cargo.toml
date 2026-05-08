@@ -8,10 +8,11 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-tokio = []
+tokio = ["dep:tokio"]
 
 [dependencies]
 errare-derive = { path = "errare-derive" }
+tokio = { version = "1", features = ["rt", "macros"], optional = true }
 
 [dev-dependencies]
 trybuild = "1"

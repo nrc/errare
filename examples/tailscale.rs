@@ -1,4 +1,6 @@
 pub mod foreign {
+    //! Mock types which would otherwise come from dependencies.
+
     #[derive(Debug, Clone)]
     pub struct SerdeError;
 
@@ -19,9 +21,7 @@ mod connect {
     #[subsets(crate::Error)]
     pub enum ConnectionError {
         #[display("internal error during connection: {0}")]
-        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
-        #[from(@crate::foreign::SerdeError, .0 =InternalErrorKind::SerDe)]
-        #[from(@crate::foreign::HttpError, .0 =InternalErrorKind::Http)]
+        #[from]
         #[subset_into(Internal(.0, crate::Operation::ConnectToControlServer))]
         Internal(InternalErrorKind),
 
@@ -30,14 +30,17 @@ mod connect {
         NetworkError,
     }
 
-    #[derive(Debug, Clone, Copy, Eq, PartialEq, errare::Display)]
+    #[derive(Debug, Clone, Copy, Eq, PartialEq, errare::Display, errare::From)]
     #[errare::subsets(crate::InternalErrorKind)]
     pub enum InternalErrorKind {
         #[display("URL parsing error")]
+        #[from(@crate::foreign::UrlParseError)]
         Url,
         #[display("unsuccessful HTTP request or upgrade")]
+        #[from(@crate::foreign::HttpError)]
         Http,
         #[display("serialization/deserialization error")]
+        #[from(@crate::foreign::SerdeError)]
         SerDe,
         #[display("message format error")]
         MessageFormat,
@@ -145,13 +148,13 @@ pub enum Error {
     #[display("invalid URL: {0}")]
     InvalidUrl(foreign::Url),
 
-    /// Some kind of networking error, e.g., HTTP, TLS.
+    /// Some kind of networking error.
     ///
     /// These might be addressed by retrying, or might be an unresolvable error.
     ///
     /// [`Operation`] is intended to be informational, rather then inspected during handling.
     #[display("A networking error occurred in {0}")]
-    #[from(@foreign::HttpError, .0 =Operation::ConnectToControlServer)]
+    #[from(@foreign::HttpError, .0 = Operation::ConnectToControlServer)]
     NetworkError(Operation),
 
     /// An internal error that users of the library are not expected to handle.

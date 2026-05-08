@@ -1,6 +1,8 @@
 pub mod context;
 pub mod metadata;
 
+use std::any::Any;
+
 #[doc(inline)]
 pub use errare_derive::Display;
 #[doc(inline)]
@@ -9,6 +11,92 @@ pub use errare_derive::Error;
 pub use errare_derive::From;
 #[doc(inline)]
 pub use errare_derive::subsets;
+
+#[derive(Debug)]
+pub struct Errare {
+    config: Config,
+}
+
+impl Errare {
+    /// Initialize errare with the given configutation.
+    ///
+    /// If this function is not called, errare will use the default configuration.
+    pub fn init(config: Config) -> Result<Self, ErrareError> {
+        Ok(Errare { config })
+    }
+
+    #[cfg(feature = "tokio")]
+    pub fn run_sync<T>(config: Config, f: impl FnOnce(Errare) -> T) -> Result<T, ErrareError> {
+        let e = Errare {
+            config: Config {
+                context: Context::TokioTaskLocal,
+                ..config
+            },
+        };
+        Ok(context::TASK_LOCAL_CONTEXT.sync_scope(
+            std::cell::RefCell::new(std::collections::HashMap::new()),
+            move || f(e),
+        ))
+    }
+
+    #[cfg(feature = "tokio")]
+    pub async fn run<T>(
+        config: Config,
+        f: impl AsyncFnOnce(Errare) -> T,
+    ) -> Result<T, ErrareError> {
+        let e = Errare {
+            config: Config {
+                context: Context::TokioTaskLocal,
+                ..config
+            },
+        };
+        Ok(context::TASK_LOCAL_CONTEXT
+            .scope(
+                std::cell::RefCell::new(std::collections::HashMap::new()),
+                async move { f(e).await },
+            )
+            .await)
+    }
+
+    /// Execute `f` with some data saved to errare's context.
+    pub fn with_context<T>(
+        &self,
+        key: ContextKey,
+        value: ContextValue,
+        f: impl FnOnce() -> T,
+    ) -> Result<T, ErrareError> {
+        // add context
+        let to_restore = self.config.context.add(key, value)?;
+
+        let result = f();
+
+        // remove context and restore context
+        if let Some(to_restore) = to_restore {
+            self.config.context.add(key, to_restore)?;
+        } else {
+            self.config.context.remove(key)?;
+        };
+
+        Ok(result)
+    }
+
+    pub fn get_context<T: Any + Clone + Send>(&self, key: ContextKey) -> Result<T, ErrareError> {
+        let value = self.config.context.with(key, |value| {
+            let value: &T = value.downcast_ref()?;
+            Some(value.clone())
+        })?;
+
+        let Some(value) = value else {
+            return Err(ErrareError::missing_context(key));
+        };
+
+        let Some(value) = value else {
+            return Err(ErrareError::cast_error(key));
+        };
+
+        Ok(value)
+    }
+}
 
 /// What kind of context is supported by errare.
 #[derive(Copy, Clone, Eq, PartialEq, Default, Debug)]
@@ -23,15 +111,26 @@ pub enum Context {
     TokioTaskLocal,
 }
 
-/// Initialize errare with the given configutation.
-///
-/// If this function is not called, errare will use the default configuration.
-pub fn init(_config: Config) -> Result<(), ErrareError> {
-    Ok(())
-}
+pub type ContextKey = &'static str;
+pub type ContextValue = Box<dyn Any + Send>;
 
 #[derive(Error, Clone, Debug)]
-pub enum ErrareError {}
+pub enum ErrareError {
+    #[display("errare is not configured with context available")]
+    NoContext,
+    #[display("Poisoned lock")]
+    Lock,
+    #[display("Missing context for `{0}`")]
+    MissingContext(ContextKey),
+    #[display("Error downcasting context value for `{0}`")]
+    CastError(ContextKey),
+}
+
+impl<T> From<std::sync::PoisonError<T>> for ErrareError {
+    fn from(_: std::sync::PoisonError<T>) -> Self {
+        ErrareError::Lock
+    }
+}
 
 /// Configures errare.
 #[derive(Clone, Debug)]
