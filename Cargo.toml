@@ -8,7 +8,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-tokio = ["dep:tokio"]
+tokio = ["dep:tokio", "errare-derive/tokio"]
 
 [dependencies]
 errare-derive = { path = "errare-derive" }

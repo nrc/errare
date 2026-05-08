@@ -9,6 +9,7 @@ pub use errare_derive::Display;
 pub use errare_derive::Error;
 #[doc(inline)]
 pub use errare_derive::From;
+pub use errare_derive::main;
 #[doc(inline)]
 pub use errare_derive::subsets;
 

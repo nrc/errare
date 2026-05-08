@@ -5,6 +5,7 @@ use syn::{DeriveInput, parse_macro_input};
 
 mod display;
 mod error;
+mod main_;
 
 /// Derives [`core::error::Error`] and [`core::fmt::Display`] for a struct or enum.
 ///
@@ -568,6 +569,26 @@ pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
         #strip_errors
     }
     .into()
+}
+
+/// Marks an async `main` function as the errare entry point.
+///
+/// Applies `#[tokio::main]` and wraps the body in [`errare::Errare::run`] with
+/// [`errare::Config::default()`], establishing the Tokio task-local context used
+/// by errare. Requires the `tokio` feature.
+///
+/// ```rust,ignore
+/// #[errare::main]
+/// async fn main() {
+///     // tokio runtime and errare context are both available here
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
+    let _ = args;
+    main_::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 fn expand(input: DeriveInput, with_error_impl: bool) -> syn::Result<TokenStream2> {
