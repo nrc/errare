@@ -13,7 +13,7 @@ pub use macros::*;
 
 #[derive(Debug)]
 pub struct Errare {
-    config: Config,
+    pub config: Config,
 }
 
 impl Errare {
@@ -155,6 +155,8 @@ pub struct Config {
     /// What kind of context is supported by errare.
     pub context: Context,
     /// Whether errare operates in debug more. Default follows `debug_assertions`.
+    ///
+    /// Only checked if in a debug build, i.e., debug mode can be forced off, but not on.
     pub debug_mode: bool,
 }
 
@@ -182,4 +184,24 @@ macro_rules! with_context {
         er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
             .unwrap()
     }};
+}
+
+#[cfg(debug_assertions)]
+#[macro_export]
+macro_rules! with_debug_context {
+    ($($key:ident = $value:expr),* => $body:block) => {{
+        let er = Errare::get_global().unwrap();
+        if er.config.debug_mode {
+            er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
+                .unwrap()
+        }
+    }};
+}
+
+#[cfg(not(debug_assertions))]
+#[macro_export]
+macro_rules! with_debug_context {
+    ($($key:ident = $value:expr),* => $body:block) => {
+        $body
+    };
 }

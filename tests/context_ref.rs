@@ -181,5 +181,18 @@ fn with_context() {
         assert_eq!(foo, 42);
         let bar: &str = e.get_context("bar").unwrap();
         assert_eq!(bar, "hello");
-    })
+    });
+}
+
+#[errare::test]
+fn with_context_debug() {
+    #[allow(unused_assignments)]
+    let mut ran = false;
+    errare::with_debug_context!(foo = 42u32, bar = "hello" => {
+        let e = Errare::get_global().unwrap();
+        e.get_context::<u32>("foo").unwrap_err();
+        e.get_context::<&str>("bar").unwrap_err();
+        ran = true;
+    });
+    assert!(ran);
 }

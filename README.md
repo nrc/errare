@@ -74,13 +74,12 @@ TODO:
 
 ## Features TODO
 
-- allow using context in error macros
+- debug mode
+- somehow store the backtrace and/or conversion stack in the error, other metadata
 - share decls of variants for enum subsetting
 - tracing integration - in ctor and from impls
   - opt-out by making error recoverable? Can we then store the info for logging somewhere?
   - pluggable logging integration
-- somehow store the backtrace and/or conversion stack in the error, other metadata
-- debug mode
 - minimise dependencies
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
   - maybe in a separate crate
