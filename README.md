@@ -2,6 +2,22 @@
 
 A somewhat-opinionated crate for declaring and using errors.
 
+Error handling often blurs together multiple tasks: error recovery, error reporting, debugging, etc.
+Errare attempts to separate out these tasks somewhat to allow the errors and error handling to focus
+on error recovery.
+
+The main contributions of Errare are:
+
+- Rich functionality for composing errors, to avoid the common default of error nesting.
+- Composable abstractions: different derives facilitate, e.g., deriving `Display` without `Error`.
+- Debug mode for debugging errors, so that non-debug-mode doesn't need to worry about error content
+  for debugging.
+- WIP: Integration with [tracing]() so that errors don't need to contain data which would be unnecessary but
+  for logging.
+- Ability to add context to error messages and logging at convenient spots, rather than when an error
+  is re-thrown.
+- WIP: separate functionality for error reporting to avoid overloading `display`.
+
 Example:
 
 ```rust
@@ -51,12 +67,16 @@ For more general advice on error handling see TODO.
 - Avoid nesting errors. Prefer to copy relevant variants or fields into an error rather than nest
   another error. I.e., prefer subsets to hierarchies
   - Errors should never need normalizing. There should only ever be one way to represent an error.
+- Do not use `Display` to report errors to users. Prefer using an error reporting sub-system that 
+  takes structured errors as input to allow for internationalisation and handline accessibility. Treat
+  `Display` as a human-readable representation of an object targetting developers (for debugging or
+  logging), rather than as targetting end-users.
+- Errors can be enums or structs (one option or many). Fine to have struct and variant (e.g.,
+  `enum Foo { Bar(Bar) }` and `struct Bar { ... }`). Fine to use `kind` enum in a struct idiom.
+  Liberally use enums with different sets of variants and `Into` to convert between subsets of errors.
+
 
 TODO:
-
-- display best practice
-
-- Errors can be enums or structs (one option or many), common to have struct and variant. Fine to use `kind` enum in a struct idiom. Liberally use 'intersection type' enums and `Into` to convert between subsets of errors.
 
 - A 'module' is usually somewhere between a crate and a mod, might not correlate exactly with APIs (probably should be a crate, but crates get too big)
 - Each module should have an errors module with public and private errors. No other errors. No fancy privacy other than the module.
@@ -75,11 +95,15 @@ TODO:
 ## Features TODO
 
 - debug mode
-- somehow store the backtrace and/or conversion stack in the error, other metadata
+  - Check id or hash of error - fixup macros, test
+- map struct errors wrapping enums (and maybe enums wrapping enums ala ErrorKind - would be good
+  for not logging conversions of inner errors)
 - share decls of variants for enum subsetting
 - tracing integration - in ctor and from impls
   - opt-out by making error recoverable? Can we then store the info for logging somewhere?
   - pluggable logging integration
+- handle or ignore errors rather than `unwrap`ing
+- nostd support
 - minimise dependencies
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
   - maybe in a separate crate

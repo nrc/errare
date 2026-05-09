@@ -142,15 +142,18 @@ fn from_multi_named_variant() {
 // Named-output types use named field access (value.field); tuple-output types use positional (value.0).
 
 // Named source for named outputs
+#[derive(Clone, Debug)]
 pub struct NamedSrc {
     pub msg: String,
     pub code: u32,
 }
+#[derive(Clone, Debug)]
 pub struct NamedSrc1 {
     pub msg: String,
 }
 
 // Tuple source for tuple outputs
+#[derive(Clone, Debug)]
 pub struct TupleSrc(pub String, pub u32);
 
 // Named struct: accesses value.msg, value.code
@@ -239,6 +242,7 @@ fn from_explicit_enum_variant_named_no_defaults() {
 }
 
 // All fields defaulted: _value parameter, From<Type> ignores the input
+#[derive(Clone, Debug)]
 pub struct Ignored;
 
 #[derive(Debug, Error)]
@@ -255,6 +259,7 @@ fn from_explicit_all_defaulted() {
 // --- a = @b field-reference syntax (only valid with @Type) ---
 
 // Source with differently-named fields
+#[derive(Clone, Debug)]
 pub struct AltSrc {
     pub author: String,
     pub status: u32,
@@ -280,6 +285,7 @@ fn from_field_ref_named_output() {
 }
 
 // Named output: mix of field ref and auto (value.field_name for unmapped field)
+#[derive(Clone, Debug)]
 pub struct MixSrc {
     pub label: String,
     pub code: u32,
@@ -305,6 +311,7 @@ fn from_field_ref_mix_named_output() {
 }
 
 // Named output: @b with an integer index (accessing tuple-struct source by position)
+#[derive(Clone, Debug)]
 pub struct IndexedSrc(pub String, pub u32);
 
 #[derive(Debug, Error)]
@@ -323,6 +330,7 @@ fn from_field_ref_named_output_integer_b() {
 
 // Unnamed output: all fields mapped via named @b refs (source is a named struct).
 // No auto fields means no positional counter needed, so a named source works fine.
+#[derive(Clone, Debug)]
 pub struct NamedRefSrc {
     pub x: String,
     pub y: u32,
@@ -345,6 +353,7 @@ fn from_field_ref_unnamed_output_all_named_b() {
 
 // Unnamed output: @b with integer index; auto-counter skips no slots (it's sequential)
 // output: Triple(String, u32, String); field 1 = @2 (input slot 2); fields 0,2 → value.0, value.1
+#[derive(Clone, Debug)]
 pub struct TupleSrc3(pub String, pub u32, pub String);
 
 #[derive(Debug, Error)]
@@ -379,6 +388,7 @@ fn from_field_ref_mix_unnamed() {
 }
 
 // Field ref with all fields mapped: param is `value` not `_value` because we DO read from it
+#[derive(Clone, Debug)]
 pub struct AllRefSrc {
     pub a: String,
     pub b: u32,

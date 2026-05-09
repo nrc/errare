@@ -142,6 +142,19 @@ fn ctor_exprs_unnamed(unnamed: &FieldsUnnamed) -> Vec<TokenStream2> {
         .collect()
 }
 
+fn with_debug_metadata(body: TokenStream2) -> TokenStream2 {
+    quote! {
+        let __errare_result = { #body };
+        #[cfg(debug_assertions)]
+        if let Ok(__errare_global) = ::errare::Errare::get_global() {
+            if __errare_global.config.debug_mode {
+                let _ = __errare_global.create_error_metadata(::std::format!("{:#?}", &__errare_result));
+            }
+        }
+        __errare_result
+    }
+}
+
 fn ctor_body(vname: Option<&Ident>, fields: &Fields) -> TokenStream2 {
     let prefix = self_prefix(vname);
     match fields {
@@ -264,9 +277,10 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
     let fns: Vec<TokenStream2> = match &input.data {
         Data::Struct(data) => {
             let params = ctor_params(&data.fields);
-            let body = ctor_body(None, &data.fields);
+            let body = with_debug_metadata(ctor_body(None, &data.fields));
             let ctor_defaults = item_ctor.map(|(_, c)| c.defaults).unwrap_or_default();
-            let (wd_params, wd_body) = ctor_with_defaults(None, &data.fields, &ctor_defaults);
+            let (wd_params, wd_body_raw) = ctor_with_defaults(None, &data.fields, &ctor_defaults);
+            let wd_body = with_debug_metadata(wd_body_raw);
             vec![
                 quote! {
                     #[track_caller]
@@ -295,8 +309,9 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                     .ok_or_else(|| {
                         Error::new_spanned(*attr, format!("variant `{vname}` not found in enum"))
                     })?;
-                let (new_params, new_body) =
+                let (new_params, new_body_raw) =
                     ctor_with_defaults(Some(vname), &v.fields, &ctor.defaults);
+                let new_body = with_debug_metadata(new_body_raw);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn new(#new_params) -> Self { #new_body }
@@ -329,7 +344,7 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                 let vname = &v.ident;
                 let fn_name = format_ident!("{}", to_snake_case(&vname.to_string()));
                 let params = ctor_params(&v.fields);
-                let body = ctor_body(Some(vname), &v.fields);
+                let body = with_debug_metadata(ctor_body(Some(vname), &v.fields));
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #fn_name(#params) -> Self { #body }
@@ -337,7 +352,9 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
 
                 let wd_defaults = variant_ctor.map(|(_, vc)| vc.defaults).unwrap_or_default();
                 let wd_fn_name = format_ident!("{}_with_defaults", fn_name);
-                let (wd_params, wd_body) = ctor_with_defaults(Some(vname), &v.fields, &wd_defaults);
+                let (wd_params, wd_body_raw) =
+                    ctor_with_defaults(Some(vname), &v.fields, &wd_defaults);
+                let wd_body = with_debug_metadata(wd_body_raw);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #wd_fn_name(#wd_params) -> Self { #wd_body }

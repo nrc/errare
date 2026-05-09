@@ -5,7 +5,9 @@ use syn::{
     punctuated::Punctuated,
 };
 
-use super::util::{FromDefaultKey, context_ref_tokens, unnamed_field_var};
+use super::util::{
+    FromDefaultKey, context_ref_tokens, from_where_clause, unnamed_field_var, with_debug_conversion,
+};
 
 mod kw {
     syn::custom_keyword!(into);
@@ -113,15 +115,6 @@ impl syn::parse::Parse for IntoVie {
     }
 }
 
-fn vie_uses_input(vie: &IntoVie) -> bool {
-    let uses = |a: &IntoVieArg| !matches!(a, IntoVieArg::Expr(_) | IntoVieArg::ContextRef(_));
-    match &vie.fields {
-        IntoVieFields::Unit => false,
-        IntoVieFields::Tuple(args) => args.iter().any(uses),
-        IntoVieFields::Named(fields) => fields.iter().any(|(_, v)| uses(v)),
-    }
-}
-
 fn emit_into_vie_arg(arg: &IntoVieArg, is_struct: bool) -> Result<TokenStream2> {
     match arg {
         IntoVieArg::InputValue => Ok(quote! { value }),
@@ -152,14 +145,9 @@ fn subsets_from_into_vie(
     vie: &IntoVie,
 ) -> Result<TokenStream2> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
     let is_struct = matches!(input.data, Data::Struct(_));
     let vname = &vie.variant;
-    let param = if vie_uses_input(vie) {
-        quote! { value }
-    } else {
-        quote! { _value }
-    };
 
     let construct = match &vie.fields {
         IntoVieFields::Unit => quote! { #target::#vname },
@@ -182,10 +170,13 @@ fn subsets_from_into_vie(
         }
     };
 
+    let from_ty = quote! { #name #ty_generics };
+    let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
+    let body = with_debug_conversion(construct);
     Ok(quote! {
-        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
-            fn from(#param: #name #ty_generics) -> Self {
-                #construct
+        impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
+            fn from(value: #from_ty) -> Self {
+                #body
             }
         }
     })
@@ -506,7 +497,7 @@ fn get_subsets_attr(attrs: &[syn::Attribute]) -> Result<Option<Vec<SubsetsEntry>
 
 pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Result<TokenStream2> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
 
     entries
         .iter()
@@ -516,6 +507,9 @@ pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Resu
             if let Some(vie) = &entry.into_vie {
                 return subsets_from_into_vie(input, target, vie);
             }
+
+            let from_ty = quote! { #name #ty_generics };
+            let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
 
             match &input.data {
                 Data::Enum(data) => {
@@ -558,13 +552,11 @@ pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Resu
                         .flatten()
                         .collect();
 
+                    let match_body = quote! { match value { #(#arms,)* } };
+                    let body = with_debug_conversion(match_body);
                     Ok(quote! {
-                        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
-                            fn from(value: #name #ty_generics) -> Self {
-                                match value {
-                                    #(#arms,)*
-                                }
-                            }
+                        impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
+                            fn from(value: #from_ty) -> Self { #body }
                         }
                     })
                 }
@@ -586,16 +578,15 @@ pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Resu
                             .collect(),
                         Fields::Unit => vec![],
                     };
-                    let body = if field_exprs.is_empty() {
+                    let construct = if field_exprs.is_empty() {
                         quote! { Self::#name }
                     } else {
                         quote! { Self::#name(#(#field_exprs),*) }
                     };
+                    let body = with_debug_conversion(construct);
                     Ok(quote! {
-                        impl #impl_generics ::core::convert::From<#name #ty_generics> for #target #where_clause {
-                            fn from(value: #name #ty_generics) -> Self {
-                                #body
-                            }
+                        impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
+                            fn from(value: #from_ty) -> Self { #body }
                         }
                     })
                 }

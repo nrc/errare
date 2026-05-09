@@ -8,7 +8,7 @@ pub struct NotFound {
 }
 
 // An enum error with per-variant display strings and constructors.
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum AppError {
     #[display("not found: {id}")]
     NotFound { id: u32 },

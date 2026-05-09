@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    fmt::Write,
     sync::{LazyLock, Mutex},
 };
 
@@ -71,6 +72,68 @@ impl Context {
                 let cell = cell.borrow();
                 cell.get(key).map(f)
             })),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn with_mut<T>(
+        &self,
+        key: ContextKey,
+        f: impl FnOnce(&mut ContextValue) -> T,
+    ) -> Result<Option<T>, ErrareError> {
+        match self {
+            Context::None => Err(ErrareError::NoContext),
+            Context::Ignore => Ok(None),
+            Context::Global => {
+                let mut ctxt = GLOBAL_CONTEXT.lock()?;
+                let Some(value) = ctxt.get_mut(key) else {
+                    return Ok(None);
+                };
+                Ok(Some(f(value)))
+            }
+            Context::ThreadLocal => Ok(THREAD_LOCAL_CONTEXT.with(|ctxt| {
+                let mut ctxt = ctxt.borrow_mut();
+                ctxt.get_mut(key).map(f)
+            })),
+            #[cfg(feature = "tokio")]
+            Context::TokioTaskLocal => Ok(TASK_LOCAL_CONTEXT.with(|cell| {
+                let mut cell = cell.borrow_mut();
+                cell.get_mut(key).map(f)
+            })),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn clone_debug(&self) -> Option<HashMap<ContextKey, String>> {
+        fn clone_debug_inner(
+            inner: &HashMap<ContextKey, ContextValue>,
+        ) -> Option<HashMap<ContextKey, String>> {
+            inner
+                .iter()
+                .map(|(k, v)| {
+                    let mut buf = String::new();
+                    write!(&mut buf, "{v:#?}").ok()?;
+                    Some((*k, buf))
+                })
+                .collect()
+        }
+
+        match self {
+            Context::None => None,
+            Context::Ignore => Some(HashMap::new()),
+            Context::Global => {
+                let ctxt = GLOBAL_CONTEXT.lock().ok()?;
+                clone_debug_inner(&ctxt)
+            }
+            Context::ThreadLocal => THREAD_LOCAL_CONTEXT.with(|cell| {
+                let ctxt = cell.borrow();
+                clone_debug_inner(&ctxt)
+            }),
+            #[cfg(feature = "tokio")]
+            Context::TokioTaskLocal => TASK_LOCAL_CONTEXT.with(|cell| {
+                let ctxt = cell.borrow();
+                clone_debug_inner(&ctxt)
+            }),
         }
     }
 }
@@ -147,7 +210,7 @@ mod test {
                 debug_mode: false,
             },
             |e| {
-                e.with_context("ttl_foo", Box::new("tokio"), || {
+                e.with_context([("ttl_foo", Box::new("tokio") as ContextValue)], || {
                     let v: &'static str = e.get_context("ttl_foo").unwrap();
                     assert_eq!(v, "tokio");
                     e.get_context::<&'static str>("ttl_bar").unwrap_err();
@@ -167,7 +230,7 @@ mod test {
         })
         .unwrap();
 
-        e.with_context(Some(("foo", Box::new("hello") as ContextValue)), || {
+        e.with_context([("foo", Box::new("hello") as ContextValue)], || {
             let hello: &'static str = e.get_context("foo").unwrap();
             assert_eq!(hello, "hello");
             e.get_context::<&'static str>("bar").unwrap_err();

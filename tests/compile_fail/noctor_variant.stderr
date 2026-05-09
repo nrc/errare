@@ -16,6 +16,22 @@ help: consider annotating `NoctorVariant` with `#[derive(Debug)]`
 5 | enum NoctorVariant {
   |
 
+error[E0277]: `NoctorVariant` doesn't implement `Debug`
+ --> tests/compile_fail/noctor_variant.rs:3:10
+  |
+3 | #[derive(Error)]
+  |          ^^^^^ `NoctorVariant` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `NoctorVariant`
+  = note: add `#[derive(Debug)]` to `NoctorVariant` or manually `impl Debug for NoctorVariant`
+  = note: required for `&NoctorVariant` to implement `Debug`
+  = note: this error originates in the macro `$crate::__export::format_args` which comes from the expansion of the derive macro `Error` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `NoctorVariant` with `#[derive(Debug)]`
+  |
+4 + #[derive(Debug)]
+5 | enum NoctorVariant {
+  |
+
 error[E0599]: no variant or associated item named `skipped` found for enum `NoctorVariant` in the current scope
   --> tests/compile_fail/noctor_variant.rs:11:28
    |

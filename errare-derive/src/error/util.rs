@@ -1,6 +1,6 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use syn::{Expr, Ident, LitInt, Result, Type};
+use syn::{Expr, Ident, LitInt, Result, Type, WhereClause};
 
 pub struct FromDefault {
     pub key: FromDefaultKey,
@@ -106,4 +106,37 @@ pub fn apply_default(expr: &Expr, ty: &Type) -> TokenStream2 {
 pub fn context_ref_tokens(key: &Ident) -> TokenStream2 {
     let key_str = key.to_string();
     quote! { ::errare::Errare::get_global().unwrap().get_context(#key_str).unwrap() }
+}
+
+pub fn with_debug_conversion(body: TokenStream2) -> TokenStream2 {
+    quote! {
+        #[cfg(debug_assertions)]
+        let __errare_from = ::std::format!("{:#?}", &value);
+        let __errare_result = { #body };
+        #[cfg(debug_assertions)]
+        if let Ok(__errare_global) = ::errare::Errare::get_global() {
+            if __errare_global.config.debug_mode {
+                let _ = __errare_global.track_conversion(
+                    __errare_from,
+                    ::std::format!("{:#?}", &__errare_result),
+                );
+            }
+        }
+        __errare_result
+    }
+}
+
+pub fn from_where_clause(
+    from_ty: &TokenStream2,
+    where_clause: Option<&WhereClause>,
+) -> TokenStream2 {
+    let extra = quote! {
+        #from_ty: ::core::fmt::Debug + ::core::marker::Send + 'static
+    };
+    if let Some(wc) = where_clause {
+        let predicates = &wc.predicates;
+        quote! { where #predicates, #extra }
+    } else {
+        quote! { where #extra }
+    }
 }

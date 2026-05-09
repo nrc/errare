@@ -2,14 +2,19 @@
 //!
 //! TODO docs
 
+extern crate self as errare;
+
 pub mod context;
 mod macros;
-pub mod metadata;
+mod metadata;
 
 use std::{any::Any, sync::OnceLock};
 
 #[doc(inline)]
 pub use macros::*;
+#[cfg(debug_assertions)]
+#[doc(inline)]
+pub use metadata::{Conversion, Metadata};
 
 #[derive(Debug)]
 pub struct Errare {
@@ -66,7 +71,11 @@ impl Errare {
         // add context
         let to_restore: Result<Vec<(ContextKey, Option<ContextValue>)>, _> = values
             .into_iter()
-            .map(|(k, v)| self.config.context.add(k, v).map(|v| (k, v)))
+            .map(|(k, v)| {
+                debug_assert!(!k.is_empty());
+
+                self.config.context.add(k, v).map(|v| (k, v))
+            })
             .collect();
         let to_restore = to_restore?;
 
@@ -85,6 +94,8 @@ impl Errare {
     }
 
     pub fn get_context<T: Any + Clone + Send>(&self, key: ContextKey) -> Result<T, ErrareError> {
+        debug_assert!(!key.is_empty());
+
         let value = self.config.context.with(key, |value| {
             let value: &T = value.downcast_ref()?;
             Some(value.clone())
@@ -101,6 +112,76 @@ impl Errare {
         Ok(value)
     }
 
+    #[cfg(debug_assertions)]
+    pub fn with_error_metadata<T>(
+        &self,
+        error: &impl std::error::Error,
+        f: impl FnOnce(&Metadata) -> T,
+    ) -> Result<T, ErrareError> {
+        let result = self.config.context.with("", |v| {
+            let metadata = v.downcast_ref::<Metadata>().unwrap();
+            if metadata.matches(&debug_str(error)) {
+                f(metadata)
+            } else {
+                panic!("Non-matching error");
+            }
+        })?;
+
+        let Some(result) = result else {
+            return Err(ErrareError::MissingMetadata);
+        };
+
+        Ok(result)
+    }
+
+    #[doc(hidden)]
+    #[cfg(debug_assertions)]
+    #[track_caller]
+    pub fn track_conversion(&self, from: String, to: String) -> Result<(), ErrareError> {
+        let result = self.config.context.with_mut("", |v| {
+            let metadata = v.downcast_mut::<Metadata>().unwrap();
+            if metadata.matches(&from) {
+                metadata.add_conversion(from.clone(), to.clone());
+            } else {
+                panic!("Non-matching error")
+            }
+        })?;
+        if result.is_none() {
+            let mut metadata = Box::new(Metadata::new(from.clone()));
+            metadata.add_conversion(from, to);
+            self.config.context.add("", metadata)?;
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    #[cfg(debug_assertions)]
+    #[track_caller]
+    pub fn create_error_metadata(&self, debug: String) -> Result<(), ErrareError> {
+        self.config
+            .context
+            .add("", Box::new(Metadata::new(debug)))?;
+        Ok(())
+    }
+
+    pub fn error_to_string(&self, error: &impl std::error::Error) -> String {
+        #[allow(unused_mut)]
+        let mut result = error.to_string();
+
+        #[cfg(debug_assertions)]
+        if let Ok(extended) = self.with_error_metadata(error, |metadata| {
+            if metadata.matches(&debug_str(error)) {
+                format!("{result}\n\n{metadata}")
+            } else {
+                panic!("Non-matching error")
+            }
+        }) {
+            result = extended;
+        }
+
+        result
+    }
+
     pub fn set_global(e: Errare) -> Result<(), ErrareError> {
         GLOBAL_ERRARE.set(e).map_err(|_| ErrareError::Global)
     }
@@ -108,6 +189,14 @@ impl Errare {
     pub fn get_global() -> Result<&'static Errare, ErrareError> {
         GLOBAL_ERRARE.get().ok_or(ErrareError::Global)
     }
+}
+
+#[allow(dead_code)]
+fn debug_str(error: &impl std::error::Error) -> String {
+    use std::fmt::Write;
+    let mut buf = String::new();
+    write!(&mut buf, "{error:#?}").unwrap();
+    buf
 }
 
 static GLOBAL_ERRARE: OnceLock<Errare> = OnceLock::new();
@@ -137,6 +226,9 @@ pub enum ErrareError {
     Lock,
     #[display("Missing context for `{0}`")]
     MissingContext(ContextKey),
+    #[cfg(debug_assertions)]
+    #[display("Missing metadata for error")]
+    MissingMetadata,
     #[display("Error downcasting context value for `{0}`")]
     CastError(ContextKey),
     #[display("Could not get or set a global or thread-local")]

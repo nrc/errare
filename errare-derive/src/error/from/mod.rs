@@ -11,8 +11,8 @@ use syn::{
 };
 
 use super::util::{
-    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens, self_prefix,
-    unnamed_field_var,
+    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens,
+    from_where_clause, self_prefix, unnamed_field_var, with_debug_conversion,
 };
 
 struct FromAttrArgs {
@@ -86,7 +86,7 @@ fn named_from_parts(
     named: &FieldsNamed,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>, bool)> {
     let from_fields: Vec<_> = named
         .named
         .iter()
@@ -147,14 +147,14 @@ fn named_from_parts(
         })
         .collect();
 
-    Ok((from_type, param, inits))
+    Ok((from_type, param, inits, is_single))
 }
 
 fn unnamed_from_parts(
     unnamed: &FieldsUnnamed,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>)> {
+) -> Result<(TokenStream2, TokenStream2, Vec<TokenStream2>, bool)> {
     let mut from_counter = 0usize;
     let field_data: Vec<(Option<Ident>, Option<TokenStream2>, &Type)> = unnamed
         .unnamed
@@ -215,7 +215,7 @@ fn unnamed_from_parts(
         })
         .collect();
 
-    Ok((from_type, param, exprs))
+    Ok((from_type, param, exprs, is_single))
 }
 
 fn build_from(
@@ -223,16 +223,21 @@ fn build_from(
     fields: &Fields,
     defaults: &[FromDefault],
     attr: &Attribute,
-) -> Result<(TokenStream2, TokenStream2, TokenStream2)> {
+) -> Result<(TokenStream2, TokenStream2, TokenStream2, bool)> {
     let prefix = self_prefix(vname);
     match fields {
         Fields::Named(named) => {
-            let (from_type, param, inits) = named_from_parts(named, defaults, attr)?;
-            Ok((from_type, param, quote! { #prefix { #(#inits),* } }))
+            let (from_type, param, inits, is_single) = named_from_parts(named, defaults, attr)?;
+            Ok((
+                from_type,
+                param,
+                quote! { #prefix { #(#inits),* } },
+                is_single,
+            ))
         }
         Fields::Unnamed(unnamed) => {
-            let (from_type, param, exprs) = unnamed_from_parts(unnamed, defaults, attr)?;
-            Ok((from_type, param, quote! { #prefix(#(#exprs),*) }))
+            let (from_type, param, exprs, is_single) = unnamed_from_parts(unnamed, defaults, attr)?;
+            Ok((from_type, param, quote! { #prefix(#(#exprs),*) }, is_single))
         }
         Fields::Unit => Err(Error::new_spanned(
             attr,
@@ -303,32 +308,12 @@ fn unnamed_from_parts_explicit(
         .collect()
 }
 
-fn has_non_defaulted_fields(fields: &Fields, defaults: &[FromDefault]) -> bool {
-    match fields {
-        Fields::Unit => false,
-        Fields::Named(named) => named.named.iter().any(|f| {
-            !matches!(
-                defaults
-                    .iter()
-                    .find_map(|d| d.value_for_name(f.ident.as_ref().unwrap())),
-                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
-            )
-        }),
-        Fields::Unnamed(unnamed) => unnamed.unnamed.iter().enumerate().any(|(i, _)| {
-            !matches!(
-                defaults.iter().find_map(|d| d.value_for_index(i)),
-                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
-            )
-        }),
-    }
-}
-
 fn build_from_explicit(
     vname: Option<&Ident>,
     fields: &Fields,
     defaults: &[FromDefault],
     explicit_ty: &syn::Path,
-) -> (TokenStream2, TokenStream2, TokenStream2) {
+) -> (TokenStream2, TokenStream2, TokenStream2, bool) {
     let prefix = self_prefix(vname);
     let body = match fields {
         Fields::Named(named) => {
@@ -341,12 +326,7 @@ fn build_from_explicit(
         }
         Fields::Unit => prefix,
     };
-    let param = if has_non_defaulted_fields(fields, defaults) {
-        quote! { value }
-    } else {
-        quote! { _value }
-    };
-    (quote! { #explicit_ty }, param, body)
+    (quote! { #explicit_ty }, quote! { value }, body, true)
 }
 
 fn check_no_field_refs(defaults: &[FromDefault], attr: &Attribute) -> Result<()> {
@@ -368,12 +348,19 @@ fn build_one(
     from_attr: &FromAttr<'_>,
 ) -> Result<TokenStream2> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let (from_ty, param, body) = if let Some(ty) = &from_attr.explicit_type {
+    let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+    let (from_ty, param, body, is_single) = if let Some(ty) = &from_attr.explicit_type {
         build_from_explicit(vname, fields, &from_attr.defaults, ty)
     } else {
         check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
         build_from(vname, fields, &from_attr.defaults, from_attr.attr)?
+    };
+    let (body, where_clause) = if is_single {
+        let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
+        (with_debug_conversion(body), wc)
+    } else {
+        let (_, _, wc) = input.generics.split_for_impl();
+        (body, quote! { #wc })
     };
     Ok(quote! {
         impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {

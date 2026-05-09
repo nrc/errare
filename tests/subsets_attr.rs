@@ -3,12 +3,14 @@ use errare::subsets;
 // --- Enum: standalone #[subsets] without derive(Error) ---
 
 #[subsets(Big)]
+#[derive(Clone, Debug)]
 pub enum Small {
     Tuple(String),
     Named { code: u32 },
     Unit,
 }
 
+#[derive(Debug)]
 pub enum Big {
     Tuple(String),
     Named { code: u32 },
@@ -40,8 +42,10 @@ fn standalone_enum_unit_variant() {
 // --- Struct: standalone #[subsets] ---
 
 #[subsets(Container)]
+#[derive(Clone, Debug)]
 pub struct Wrapper(pub String, pub u32);
 
+#[derive(Debug)]
 pub enum Container {
     Wrapper(String, u32),
     Other,
@@ -57,15 +61,18 @@ fn standalone_struct() {
 // --- Multiple targets ---
 
 #[subsets(TargetA, TargetB)]
+#[derive(Clone, Debug)]
 pub enum Multi {
     Foo(u32),
 }
 
+#[derive(Debug)]
 pub enum TargetA {
     Foo(u32),
     Bar,
 }
 
+#[derive(Debug)]
 pub enum TargetB {
     Foo(u32),
     Baz,
@@ -82,6 +89,7 @@ fn standalone_multiple_targets() {
 // subset_into on variants is stripped from the re-emitted item so it doesn't
 // cause unknown-attribute errors when using the standalone #[subsets] attribute.
 #[subsets(BigStandalone)]
+#[derive(Clone, Debug)]
 pub enum SmallStandalone {
     #[subset_into(Foo)]
     Foo(u32),
@@ -91,6 +99,7 @@ pub enum SmallStandalone {
     Named { _code: u32 },
 }
 
+#[derive(Debug)]
 pub enum BigStandalone {
     Foo(u32),
     Bar,
@@ -118,8 +127,10 @@ fn standalone_subset_into_struct_syntax() {
 
 // `into` VIE in standalone #[subsets]: struct source with field access
 #[subsets(StandaloneIntoTarget into Item(.0, .1))]
+#[derive(Clone, Debug)]
 pub struct StandaloneIntoSource(pub String, pub u32);
 
+#[derive(Debug)]
 pub enum StandaloneIntoTarget {
     Item(String, u32),
 }
@@ -133,11 +144,13 @@ fn standalone_subsets_into_struct() {
 
 // `into` VIE in standalone #[subsets]: enum source with `@` whole value
 #[subsets(StandaloneEnumIntoTarget into Boxed(@))]
+#[derive(Clone, Debug)]
 pub enum StandaloneEnumIntoSource {
     Foo(u32),
     Bar,
 }
 
+#[derive(Debug)]
 pub enum StandaloneEnumIntoTarget {
     Boxed(StandaloneEnumIntoSource),
 }
@@ -153,11 +166,13 @@ fn standalone_subsets_into_enum_at() {
 
 // Pattern-match form in standalone #[subsets] (strip_subset_into must handle this syntax).
 #[subsets(StandalonePatMatchTarget)]
+#[derive(Clone, Debug)]
 pub enum StandalonePatMatchSource {
     #[subset_into(Some(x) => Present(x), None => Absent())]
     Wrapped(Option<u32>),
 }
 
+#[derive(Debug)]
 pub enum StandalonePatMatchTarget {
     Present(u32),
     Absent(),

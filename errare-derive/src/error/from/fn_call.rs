@@ -4,7 +4,7 @@ use syn::{
     Attribute, DeriveInput, Error, Expr, Ident, Index, Meta, Result, punctuated::Punctuated,
 };
 
-use super::super::util::context_ref_tokens;
+use super::super::util::{context_ref_tokens, from_where_clause, with_debug_conversion};
 
 enum FnCallArg {
     Type(syn::Path),
@@ -147,9 +147,20 @@ pub(super) fn build_fn_call_from(fc: &FnCallAttrArgs, input: &DeriveInput) -> To
         })
         .collect();
 
-    quote! {
-        impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
-            fn from(#param: #from_ty) -> Self { #func(#(#call_args),*) }
+    let body = quote! { #func(#(#call_args),*) };
+    if type_count == 1 {
+        let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
+        let body = with_debug_conversion(body);
+        quote! {
+            impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #wc {
+                fn from(#param: #from_ty) -> Self { #body }
+            }
+        }
+    } else {
+        quote! {
+            impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
+                fn from(#param: #from_ty) -> Self { #body }
+            }
         }
     }
 }

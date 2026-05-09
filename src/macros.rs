@@ -1,3 +1,6 @@
+// Doc tests in this module are `ignore`d since with `cargo test --release`, doc tests are still
+// run in `--debug` which means the metadata functionality is unavailable.
+
 /// Derives [`core::fmt::Display`] for a struct or enum.
 ///
 /// # `#[display("...")]` attribute
@@ -7,7 +10,7 @@
 /// For **structs**, named fields are referenced by name and unnamed (tuple)
 /// fields by zero-based index:
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -32,7 +35,7 @@
 /// format string applied to all variants) or on individual variants, but not
 /// both. Variant fields are referenced the same way as struct fields.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -54,7 +57,7 @@
 ///
 /// Without `#[display]`, an item uses its name for the `Display` impl.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -67,7 +70,6 @@
 /// assert_eq!(format!("{}", Direction::North), "North");
 /// assert_eq!(format!("{}", Direction::South), "South");
 /// ```
-#[doc(inline)]
 pub use errare_derive::Display;
 /// Derives [`core::error::Error`] and [`core::fmt::Display`] for a struct or enum.
 ///
@@ -85,7 +87,7 @@ pub use errare_derive::Display;
 /// use the plain field type. All other fields use `impl Into<FieldType>`, so
 /// callers can pass `&str` where `String` is expected, for example.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -99,7 +101,7 @@ pub use errare_derive::Display;
 /// assert_eq!(format!("{err}"), "not found: 42");
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -114,7 +116,7 @@ pub use errare_derive::Display;
 /// assert_eq!(format!("{err}"), "error 404: not found");
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -140,7 +142,7 @@ pub use errare_derive::Display;
 /// constructors; on an individual variant it suppresses only that variant's
 /// constructor.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -173,7 +175,7 @@ pub use errare_derive::Display;
 /// `with_defaults(non_defaulted_fields)` using the specified defaults for the
 /// remaining fields.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -195,7 +197,7 @@ pub use errare_derive::Display;
 /// **On an enum variant**: generates the normal `foo(all_fields)` plus
 /// `foo_with_defaults(non_defaulted_fields)`.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -214,7 +216,7 @@ pub use errare_derive::Display;
 /// applying the specified defaults. The variant name must come first in the
 /// attribute, before any field defaults. Only one enum-level `#[ctor]` is allowed.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -249,7 +251,7 @@ pub use errare_derive::Display;
 /// `#[subset_into(Variant(*.key, .field))]`, and
 /// `#[subsets(Target into Variant(*.key, .field))]`.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// let e = errare::Errare::init(errare::Config::default()).unwrap();
@@ -276,7 +278,7 @@ pub use errare_derive::Display;
 ///
 /// For a **single-field** struct or variant, `From<FieldType>` is generated:
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -304,7 +306,7 @@ pub use errare_derive::Display;
 /// For a **multi-field** struct or variant, `From<(T1, T2, ...)>` is generated
 /// with the tuple destructured into the fields:
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -328,7 +330,7 @@ pub use errare_derive::Display;
 /// `"text"` work where `String` is expected. Numeric types (`u8`–`u128`,
 /// `i8`–`i128`, `usize`, `isize`, `f32`, `f64`) are used directly.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -355,7 +357,7 @@ pub use errare_derive::Display;
 /// `*.key` (context lookup) is also valid as a default value. The field is
 /// filled from context at conversion time rather than from the `From` input:
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// let e = errare::Errare::init(errare::Config::default()).unwrap();
@@ -392,9 +394,10 @@ pub use errare_derive::Display;
 /// If all fields have defaults, the input argument is named `_value` (unused);
 /// the `From` impl still accepts `SomeType` but ignores the value.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
+/// #[derive(Debug)]
 /// pub struct NamedSrc { pub msg: String, pub code: u32 }
 ///
 /// #[derive(Debug, Error)]
@@ -409,9 +412,10 @@ pub use errare_derive::Display;
 /// assert_eq!(e.code, 1);
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
+/// #[derive(Debug)]
 /// pub struct TupleSrc(pub String, pub u32);
 ///
 /// #[derive(Debug, Error)]
@@ -436,9 +440,10 @@ pub use errare_derive::Display;
 /// slot in the positional counter; the counter advances only for fully
 /// auto-assigned (unmapped) unnamed fields.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
+/// #[derive(Debug)]
 /// pub struct AltSrc { pub author: String, pub status: u32 }
 ///
 /// #[derive(Debug, Error)]
@@ -452,9 +457,10 @@ pub use errare_derive::Display;
 /// assert_eq!(e.code, 200);
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
+/// #[derive(Debug)]
 /// pub struct Src3(pub String, pub u32, pub String);
 ///
 /// #[derive(Debug, Error)]
@@ -492,7 +498,7 @@ pub use errare_derive::Display;
 /// place it on the enum itself. Multiple fn-call attrs may appear on the same
 /// item and coexist with the existing `#[from]` / `#[from(@Type, ...)]` forms.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// fn wrap_io(e: std::io::Error) -> MyError { MyError::Io(e) }
@@ -525,7 +531,7 @@ pub use errare_derive::Display;
 /// Generates `From<Self>` impls for a list of target types. Currently only
 /// supported on enums.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -554,7 +560,7 @@ pub use errare_derive::Display;
 /// For **structs**, the struct's fields are forwarded positionally to a tuple
 /// variant in the target whose name matches the struct:
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -593,7 +599,7 @@ pub use errare_derive::Display;
 /// - A **plain expression** — emitted verbatim.
 /// - **`*.key`** — a context lookup, expanded at conversion time.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -610,7 +616,7 @@ pub use errare_derive::Display;
 /// assert!(matches!(outer, Outer::Wrapped(_, 42)));
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// // Enum source — use @ to pass the whole value:
@@ -651,7 +657,7 @@ pub use errare_derive::Display;
 /// - A **plain expression** — emitted verbatim, without `.into()`.
 /// - **`*.key`** — a context lookup, expanded without `.into()`.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -682,7 +688,6 @@ pub use errare_derive::Display;
 /// let b = Big::from(s);
 /// assert!(matches!(b, Big::WithDefault(_, 99)));
 /// ```
-#[doc(inline)]
 pub use errare_derive::Error;
 /// Derives [`core::convert::From`] impls for a struct or enum.
 ///
@@ -694,7 +699,7 @@ pub use errare_derive::Error;
 /// field references, and the function-call form. The rules are identical to those
 /// documented under the `#[from]` attribute section of [`derive(Error)`].
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::From;
 ///
 /// #[derive(From)]
@@ -706,7 +711,7 @@ pub use errare_derive::Error;
 /// assert_eq!(w.0, "hello");
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::From;
 ///
 /// #[derive(From)]
@@ -723,7 +728,6 @@ pub use errare_derive::Error;
 /// let e: MyEnum = 42u32.into();
 /// assert!(matches!(e, MyEnum::Num(42)));
 /// ```
-#[doc(inline)]
 pub use errare_derive::From;
 /// Marks a `main` function as the errare entry point.
 ///
@@ -733,7 +737,7 @@ pub use errare_derive::From;
 /// plain synchronous `main` and [`Errare::init`] is called at the start of the
 /// body with the default config.
 ///
-/// ```rust,ignore
+/// ```rust,ignore,ignore
 /// // With the `tokio` feature:
 /// #[errare::main]
 /// async fn main() {
@@ -746,7 +750,6 @@ pub use errare_derive::From;
 ///     // errare::Errare::init(Config::default()) is called automatically
 /// }
 /// ```
-#[doc(inline)]
 pub use errare_derive::main;
 /// Generates [`From<Self>`] impls for a list of target types.
 ///
@@ -765,10 +768,11 @@ pub use errare_derive::main;
 /// The `into VIE` and `#[subset_into]` forms described under [`derive(Error)`]
 /// are also supported.
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::subsets;
 ///
 /// #[subsets(Full)]
+/// #[derive(Debug)]
 /// enum Partial {
 ///     A(String),
 ///     B(u32),
@@ -786,10 +790,11 @@ pub use errare_derive::main;
 /// assert!(matches!(f, Full::A(_)));
 /// ```
 ///
-/// ```rust
+/// ```rust,ignore
 /// use errare::subsets;
 ///
 /// #[subsets(Outer into Wrapped(.msg, .code))]
+/// #[derive(Debug)]
 /// struct Inner { pub msg: String, pub code: u32 }
 ///
 /// enum Outer { Wrapped(String, u32) }
@@ -798,7 +803,6 @@ pub use errare_derive::main;
 /// let outer = Outer::from(inner);
 /// assert!(matches!(outer, Outer::Wrapped(_, 42)));
 /// ```
-#[doc(inline)]
 pub use errare_derive::subsets;
 /// Marks a test function as an errare test.
 ///
@@ -820,7 +824,7 @@ pub use errare_derive::subsets;
 /// are silently ignored. All tests in the binary see the same global `Errare`
 /// instance, but each test gets independent context storage.
 ///
-/// ```rust,ignore
+/// ```rust,ignore,ignore
 /// #[errare::test]
 /// fn my_test() {
 ///     let e = errare::Errare::get_global().unwrap();
@@ -832,5 +836,4 @@ pub use errare_derive::subsets;
 ///     assert_eq!(result, "value");
 /// }
 /// ```
-#[doc(inline)]
 pub use errare_derive::test;

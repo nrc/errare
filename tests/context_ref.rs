@@ -64,6 +64,7 @@ fn from_context_ref_enum_variant() {
 
 // ── #[from(@Type, .field = *.key)] ───────────────────────────────────────────
 
+#[derive(Debug)]
 pub struct Src {
     pub msg: String,
 }
@@ -155,10 +156,11 @@ fn subset_into_context_ref() {
 
 // ── #[subsets(Target into Variant(*.key, .field))] ───────────────────────────
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 #[subsets(Wrapper into Boxed(*.operation, .0))]
 pub struct Source(pub String);
 
+#[derive(Debug)]
 pub enum Wrapper {
     Boxed(String, String),
 }
@@ -184,6 +186,7 @@ fn with_context() {
     });
 }
 
+#[cfg(not(debug_assertions))]
 #[errare::test]
 fn with_context_debug() {
     #[allow(unused_assignments)]

@@ -40,6 +40,7 @@ fn from_derive_with_default() {
 }
 
 // Explicit source type (@Type).
+#[derive(Clone, Debug)]
 pub struct Src {
     pub label: String,
     pub value: u32,
