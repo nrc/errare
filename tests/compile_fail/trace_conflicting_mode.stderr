@@ -1,0 +1,5 @@
+error: conflicting trace mode: at most one of `yes`, `no`, `never` is allowed
+ --> tests/compile_fail/trace_conflicting_mode.rs:4:1
+  |
+4 | #[trace(yes, no)]
+  | ^^^^^^^^^^^^^^^^^

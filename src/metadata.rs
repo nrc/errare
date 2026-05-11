@@ -43,7 +43,7 @@ impl Metadata {
     }
 
     pub(crate) fn matches(&self, other: &str) -> bool {
-        &self.cur_error == other
+        self.cur_error == other
     }
 }
 

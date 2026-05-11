@@ -5,9 +5,12 @@ use syn::{
     Type, punctuated::Punctuated,
 };
 
-use super::util::{
-    FromDefault, FromDefaultValue, apply_default, context_ref_tokens, is_numeric, self_prefix,
-    unnamed_field_var,
+use super::{
+    trace::{self, ResolvedTrace, TraceFlags},
+    util::{
+        FromDefault, FromDefaultValue, apply_default, context_ref_tokens, is_numeric, self_prefix,
+        unnamed_field_var,
+    },
 };
 
 fn has_noctor(attrs: &[Attribute]) -> bool {
@@ -255,7 +258,7 @@ fn ctor_with_defaults(
     }
 }
 
-pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
+pub(super) fn ctor_impl(input: &DeriveInput, item_trace: &TraceFlags) -> Result<TokenStream2> {
     let item_ctor = get_ctor_attr(&input.attrs)?;
 
     if let Some((attr, _)) = &item_ctor
@@ -273,14 +276,21 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
 
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let type_ref = quote! { #name #ty_generics };
 
     let fns: Vec<TokenStream2> = match &input.data {
         Data::Struct(data) => {
+            let resolved = ResolvedTrace::from_item(item_trace);
             let params = ctor_params(&data.fields);
-            let body = with_debug_metadata(ctor_body(None, &data.fields));
+            let body = trace::with_trace_ctor(
+                with_debug_metadata(ctor_body(None, &data.fields)),
+                &type_ref,
+                &resolved,
+            );
             let ctor_defaults = item_ctor.map(|(_, c)| c.defaults).unwrap_or_default();
             let (wd_params, wd_body_raw) = ctor_with_defaults(None, &data.fields, &ctor_defaults);
-            let wd_body = with_debug_metadata(wd_body_raw);
+            let wd_body =
+                trace::with_trace_ctor(with_debug_metadata(wd_body_raw), &type_ref, &resolved);
             vec![
                 quote! {
                     #[track_caller]
@@ -309,9 +319,12 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                     .ok_or_else(|| {
                         Error::new_spanned(*attr, format!("variant `{vname}` not found in enum"))
                     })?;
+                let v_trace = trace::parse_trace_attrs(&v.attrs)?;
+                let resolved = ResolvedTrace::resolve(item_trace, &v_trace);
                 let (new_params, new_body_raw) =
                     ctor_with_defaults(Some(vname), &v.fields, &ctor.defaults);
-                let new_body = with_debug_metadata(new_body_raw);
+                let new_body =
+                    trace::with_trace_ctor(with_debug_metadata(new_body_raw), &type_ref, &resolved);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn new(#new_params) -> Self { #new_body }
@@ -342,9 +355,15 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                 }
 
                 let vname = &v.ident;
+                let v_trace = trace::parse_trace_attrs(&v.attrs)?;
+                let resolved = ResolvedTrace::resolve(item_trace, &v_trace);
                 let fn_name = format_ident!("{}", to_snake_case(&vname.to_string()));
                 let params = ctor_params(&v.fields);
-                let body = with_debug_metadata(ctor_body(Some(vname), &v.fields));
+                let body = trace::with_trace_ctor(
+                    with_debug_metadata(ctor_body(Some(vname), &v.fields)),
+                    &type_ref,
+                    &resolved,
+                );
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #fn_name(#params) -> Self { #body }
@@ -354,7 +373,8 @@ pub(super) fn ctor_impl(input: &DeriveInput) -> Result<TokenStream2> {
                 let wd_fn_name = format_ident!("{}_with_defaults", fn_name);
                 let (wd_params, wd_body_raw) =
                     ctor_with_defaults(Some(vname), &v.fields, &wd_defaults);
-                let wd_body = with_debug_metadata(wd_body_raw);
+                let wd_body =
+                    trace::with_trace_ctor(with_debug_metadata(wd_body_raw), &type_ref, &resolved);
                 fns.push(quote! {
                     #[track_caller]
                     pub fn #wd_fn_name(#wd_params) -> Self { #wd_body }

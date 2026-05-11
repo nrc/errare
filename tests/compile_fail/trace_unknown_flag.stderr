@@ -1,0 +1,5 @@
+error: unknown `#[trace]` flag `wat`; expected `yes`, `no`, `never`, `on-drop`, or `no-from`
+ --> tests/compile_fail/trace_unknown_flag.rs:4:9
+  |
+4 | #[trace(wat)]
+  |         ^^^

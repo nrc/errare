@@ -12,7 +12,7 @@ The main contributions of Errare are:
 - Composable abstractions: different derives facilitate, e.g., deriving `Display` without `Error`.
 - Debug mode for debugging errors, so that non-debug-mode doesn't need to worry about error content
   for debugging.
-- WIP: Integration with [tracing]() so that errors don't need to contain data which would be unnecessary but
+- Integration with [tracing]() so that errors don't need to contain data which would be unnecessary but
   for logging.
 - Ability to add context to error messages and logging at convenient spots, rather than when an error
   is re-thrown.
@@ -97,10 +97,6 @@ TODO:
 - map struct errors wrapping enums (and maybe enums wrapping enums ala ErrorKind - would be good
   for not logging conversions of inner errors)
 - share decls of variants for enum subsetting
-- tracing integration - in ctor and from impls
-  - opt-in/out syntax
-  - add tracing calls to generated code
-  - test, docs
 - handle or ignore errors rather than `unwrap`ing
 - no-std support
 - minimise dependencies

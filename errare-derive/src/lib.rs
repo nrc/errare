@@ -9,7 +9,10 @@ mod main_;
 mod test;
 
 /// See [`errare::Error`].
-#[proc_macro_derive(Error, attributes(display, noctor, ctor, from, subsets, subset_into))]
+#[proc_macro_derive(
+    Error,
+    attributes(display, noctor, ctor, from, subsets, subset_into, trace)
+)]
 pub fn derive_error(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand(input, true)
@@ -27,7 +30,7 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
 }
 
 /// See [`errare::From`].
-#[proc_macro_derive(From, attributes(from))]
+#[proc_macro_derive(From, attributes(from, trace))]
 pub fn derive_from(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     error::from_impls(&input)

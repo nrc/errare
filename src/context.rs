@@ -160,6 +160,7 @@ mod test {
         let e = Errare::init(Config {
             context: Context::None,
             debug_mode: false,
+            ..Config::default()
         })
         .unwrap();
 
@@ -174,6 +175,7 @@ mod test {
         let e = Errare::init(Config {
             context: Context::Ignore,
             debug_mode: false,
+            ..Config::default()
         })
         .unwrap();
 
@@ -188,6 +190,7 @@ mod test {
         let e = Errare::init(Config {
             context: Context::ThreadLocal,
             debug_mode: false,
+            ..Config::default()
         })
         .unwrap();
 
@@ -208,6 +211,7 @@ mod test {
             Config {
                 context: Context::TokioTaskLocal,
                 debug_mode: false,
+                ..Config::default()
             },
             |e| {
                 e.with_context([("ttl_foo", Box::new("tokio") as ContextValue)], || {
@@ -227,6 +231,7 @@ mod test {
         let e = Errare::init(Config {
             context: Context::Global,
             debug_mode: false,
+            ..Config::default()
         })
         .unwrap();
 

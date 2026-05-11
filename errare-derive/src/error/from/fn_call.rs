@@ -4,7 +4,10 @@ use syn::{
     Attribute, DeriveInput, Error, Expr, Ident, Index, Meta, Result, punctuated::Punctuated,
 };
 
-use super::super::util::{context_ref_tokens, from_where_clause, with_debug_conversion};
+use super::super::{
+    trace::{self, ResolvedTrace},
+    util::{context_ref_tokens, from_where_clause, with_debug_conversion},
+};
 
 enum FnCallArg {
     Type(syn::Path),
@@ -85,9 +88,14 @@ pub(super) fn check_no_fn_call_on_variant(attrs: &[Attribute]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn build_fn_call_from(fc: &FnCallAttrArgs, input: &DeriveInput) -> TokenStream2 {
+pub(super) fn build_fn_call_from(
+    fc: &FnCallAttrArgs,
+    input: &DeriveInput,
+    resolved: &ResolvedTrace,
+) -> TokenStream2 {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let type_ref = quote! { #name #ty_generics };
     let func = &fc.func;
     let type_count = fc
         .args
@@ -151,12 +159,14 @@ pub(super) fn build_fn_call_from(fc: &FnCallAttrArgs, input: &DeriveInput) -> To
     if type_count == 1 {
         let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
         let body = with_debug_conversion(body);
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, true, resolved);
         quote! {
             impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #wc {
                 fn from(#param: #from_ty) -> Self { #body }
             }
         }
     } else {
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, false, resolved);
         quote! {
             impl #impl_generics ::core::convert::From<#from_ty> for #name #ty_generics #where_clause {
                 fn from(#param: #from_ty) -> Self { #body }

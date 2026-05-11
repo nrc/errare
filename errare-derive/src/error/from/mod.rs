@@ -10,9 +10,12 @@ use syn::{
     Result, Type, punctuated::Punctuated,
 };
 
-use super::util::{
-    FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens,
-    from_where_clause, self_prefix, unnamed_field_var, with_debug_conversion,
+use super::{
+    trace::{self, ResolvedTrace, TraceFlags},
+    util::{
+        FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens,
+        from_where_clause, self_prefix, unnamed_field_var, with_debug_conversion,
+    },
 };
 
 struct FromAttrArgs {
@@ -346,9 +349,11 @@ fn build_one(
     vname: Option<&Ident>,
     fields: &Fields,
     from_attr: &FromAttr<'_>,
+    resolved: &ResolvedTrace,
 ) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+    let type_ref = quote! { #name #ty_generics };
     let (from_ty, param, body, is_single) = if let Some(ty) = &from_attr.explicit_type {
         build_from_explicit(vname, fields, &from_attr.defaults, ty)
     } else {
@@ -357,9 +362,12 @@ fn build_one(
     };
     let (body, where_clause) = if is_single {
         let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
-        (with_debug_conversion(body), wc)
+        let body = with_debug_conversion(body);
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, true, resolved);
+        (body, wc)
     } else {
         let (_, _, wc) = input.generics.split_for_impl();
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, false, resolved);
         (body, quote! { #wc })
     };
     Ok(quote! {
@@ -370,20 +378,29 @@ fn build_one(
 }
 
 pub(crate) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
+    from_impls_with_trace(input, &TraceFlags::default())
+}
+
+pub(super) fn from_impls_with_trace(
+    input: &DeriveInput,
+    item_trace: &TraceFlags,
+) -> Result<TokenStream2> {
     match &input.data {
         Data::Struct(data) => {
+            let resolved = ResolvedTrace::from_item(item_trace);
             let defaults_impl = if let Some(from_attr) = get_from_attr(&input.attrs)? {
-                build_one(input, None, &data.fields, &from_attr)?
+                build_one(input, None, &data.fields, &from_attr, &resolved)?
             } else {
                 quote! {}
             };
             let fn_call_impls: TokenStream2 = get_fn_call_from_attrs(&input.attrs)?
                 .iter()
-                .map(|fc| build_fn_call_from(fc, input))
+                .map(|fc| build_fn_call_from(fc, input, &resolved))
                 .collect();
             Ok(quote! { #defaults_impl #fn_call_impls })
         }
         Data::Enum(data) => {
+            let item_resolved = ResolvedTrace::from_item(item_trace);
             let variant_impls: TokenStream2 = data
                 .variants
                 .iter()
@@ -392,12 +409,14 @@ pub(crate) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
                     let Some(from_attr) = get_from_attr(&v.attrs)? else {
                         return Ok(quote! {});
                     };
-                    build_one(input, Some(&v.ident), &v.fields, &from_attr)
+                    let v_trace = trace::parse_trace_attrs(&v.attrs)?;
+                    let resolved = ResolvedTrace::resolve(item_trace, &v_trace);
+                    build_one(input, Some(&v.ident), &v.fields, &from_attr, &resolved)
                 })
                 .collect::<Result<TokenStream2>>()?;
             let fn_call_impls: TokenStream2 = get_fn_call_from_attrs(&input.attrs)?
                 .iter()
-                .map(|fc| build_fn_call_from(fc, input))
+                .map(|fc| build_fn_call_from(fc, input, &item_resolved))
                 .collect();
             Ok(quote! { #variant_impls #fn_call_impls })
         }

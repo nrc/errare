@@ -688,6 +688,66 @@ pub use errare_derive::Display;
 /// let b = Big::from(s);
 /// assert!(matches!(b, Big::WithDefault(_, 99)));
 /// ```
+///
+/// ## `#[trace]` attribute
+///
+/// Controls whether constructors, `From` conversions, and `Drop` emit
+/// [`tracing`](https://docs.rs/tracing) events. Requires the `tracing` Cargo
+/// feature; if the feature is absent the attribute is accepted but ignored.
+///
+/// ### Placement
+///
+/// Place `#[trace]` on the struct/enum itself or on individual enum variants.
+/// Variant flags **inherit** from the item level: the variant's `yes`/`no`/`never`
+/// overrides the item's mode, while `on-drop` and `no-from` are OR-combined.
+///
+/// ### Syntax
+///
+/// ```text
+/// #[trace]                         // bare — same as no annotation
+/// #[trace(yes)]                    // opt this type in for OptIn mode
+/// #[trace(no)]                     // opt this type out for OptOut mode
+/// #[trace(never)]                  // never trace, even in Force mode
+/// #[trace(on-drop)]                // also emit an event in Drop::drop
+/// #[trace(no-from)]                // suppress From-conversion events
+/// #[trace(yes, on-drop, no-from)]  // flags may be combined
+/// ```
+///
+/// At most one of `yes`, `no`, `never` may appear per attribute use.
+/// `ondrop` and `nofrom` are accepted as synonyms.
+///
+/// ### Interaction with `TracingMode`
+///
+/// | `TracingMode` | no attr | `yes` | `no`  | `never` |
+/// |---------------|---------|-------|-------|---------|
+/// | `Off`         | silent  | silent| silent| silent  |
+/// | `OptIn`       | silent  | trace | silent| silent  |
+/// | `OptOut`      | trace   | trace | silent| silent  |
+/// | `Force`       | trace   | trace | trace | silent  |
+///
+/// ### `on-drop`
+///
+/// Emits a `tracing::error!` event with `error_type` (and `variant` for enums)
+/// fields when the value is dropped. The event obeys the same `TracingMode` /
+/// `yes`/`no`/`never` rules.
+///
+/// ### `no-from`
+///
+/// Suppresses the two `From`-conversion tracing events for this type/variant
+/// while leaving constructor events unaffected.
+///
+/// ```rust,ignore
+/// use errare::{Config, Error, TracingMode};
+///
+/// #[derive(Debug, Error)]
+/// #[trace(yes)]
+/// #[display("io error")]
+/// struct IoError(String);
+///
+/// // With TracingMode::OptIn, the constructor emits a tracing event:
+/// // tracing::error!(error_type = "...IoError", "errare: creating error")
+/// let _ = IoError::new("read failed");
+/// ```
 pub use errare_derive::Error;
 /// Derives [`core::convert::From`] impls for a struct or enum.
 ///
