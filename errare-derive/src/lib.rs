@@ -33,7 +33,7 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(From, attributes(from, trace))]
 pub fn derive_from(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    error::from_impls(&input)
+    error::from_impls_derive(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

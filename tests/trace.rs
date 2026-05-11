@@ -3,7 +3,7 @@
 
 use std::sync::Once;
 
-use errare::{Config, Context, Errare, Error, TracingMode};
+use errare::{Config, Context, Errare, Error, From, TracingMode};
 use tracing_test::traced_test;
 
 static INIT: Once = Once::new();
@@ -129,6 +129,33 @@ fn on_drop_enum_no_trace_for_unannotated_variant() {
         let _ = EnumError::a("x");
     }
     assert!(!logs_contain("errare: destroying error"));
+}
+
+#[derive(Debug, From)]
+#[from]
+#[trace]
+struct DerivedFromType(String);
+
+#[derive(Debug, From)]
+#[from]
+#[trace(no-from)]
+struct NoFromDerived(String);
+
+#[traced_test]
+#[test]
+fn derive_from_emits_from_events() {
+    setup();
+    let _ = DerivedFromType::from("hello".to_string());
+    assert!(logs_contain("errare: error conversion"));
+    assert!(logs_contain("errare: error conversion done"));
+}
+
+#[traced_test]
+#[test]
+fn derive_from_no_from_suppresses_events() {
+    setup();
+    let _ = NoFromDerived::from("x".to_string());
+    assert!(!logs_contain("errare: error conversion"));
 }
 
 #[traced_test]

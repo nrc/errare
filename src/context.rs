@@ -1,7 +1,6 @@
+use core::{cell::RefCell, fmt::Write};
 use std::{
-    cell::RefCell,
     collections::HashMap,
-    fmt::Write,
     sync::{LazyLock, Mutex},
 };
 

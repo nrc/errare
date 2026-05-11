@@ -8,8 +8,12 @@ mod subsets;
 pub(crate) mod trace;
 mod util;
 
-pub(crate) use from::from_impls;
 pub(crate) use subsets::{SubsetsEntry, strip_subset_into, subsets_for};
+
+pub(crate) fn from_impls_derive(input: &DeriveInput) -> Result<TokenStream2> {
+    let item_trace = trace::parse_trace_attrs(&input.attrs)?;
+    from::from_impls_with_trace(input, &item_trace)
+}
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;

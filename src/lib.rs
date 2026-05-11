@@ -8,7 +8,8 @@ pub mod context;
 mod macros;
 mod metadata;
 
-use std::{any::Any, sync::OnceLock};
+use core::any::Any;
+use std::sync::OnceLock;
 
 #[doc(inline)]
 pub use macros::*;
@@ -38,7 +39,7 @@ impl Errare {
             },
         };
         Ok(context::TASK_LOCAL_CONTEXT.sync_scope(
-            std::cell::RefCell::new(std::collections::HashMap::new()),
+            core::cell::RefCell::new(std::collections::HashMap::new()),
             move || f(e),
         ))
     }
@@ -56,7 +57,7 @@ impl Errare {
         };
         Ok(context::TASK_LOCAL_CONTEXT
             .scope(
-                std::cell::RefCell::new(std::collections::HashMap::new()),
+                core::cell::RefCell::new(std::collections::HashMap::new()),
                 async move { f(e).await },
             )
             .await)
@@ -115,7 +116,7 @@ impl Errare {
     #[cfg(debug_assertions)]
     pub fn with_error_metadata<T>(
         &self,
-        error: &impl std::error::Error,
+        error: &impl core::error::Error,
         f: impl FnOnce(&Metadata) -> T,
     ) -> Result<T, ErrareError> {
         let result = self.config.context.with("", |v| {
@@ -164,7 +165,7 @@ impl Errare {
         Ok(())
     }
 
-    pub fn error_to_string(&self, error: &impl std::error::Error) -> String {
+    pub fn error_to_string(&self, error: &impl core::error::Error) -> String {
         #[allow(unused_mut)]
         let mut result = error.to_string();
 
@@ -192,8 +193,8 @@ impl Errare {
 }
 
 #[allow(dead_code)]
-fn debug_str(error: &impl std::error::Error) -> String {
-    use std::fmt::Write;
+fn debug_str(error: &impl core::error::Error) -> String {
+    use core::fmt::Write;
     let mut buf = String::new();
     write!(&mut buf, "{error:#?}").unwrap();
     buf

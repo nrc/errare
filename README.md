@@ -94,11 +94,17 @@ TODO:
 
 ## Features TODO
 
-- map struct errors wrapping enums (and maybe enums wrapping enums ala ErrorKind - would be good
-  for not logging conversions of inner errors)
-- share decls of variants for enum subsetting
+- trace should work for derive(From) as well as Error
+- tracing should be off by default for bare `from`
+- map struct errors wrapping enums
+  - like subset_into for structs but by default clones all the fields - what does subset_into look like? Could it have better defaults? (And change the name to map?)
 - handle or ignore errors rather than `unwrap`ing
+- configure tracing and metadata contents
+  - enable tracing of context with events
+- share decls of variants for enum subsetting
 - no-std support
+  - seems like we can't do any context or metadata stuff
+  - but the basic macros should be OK
 - minimise dependencies
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
   - maybe in a separate crate

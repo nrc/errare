@@ -1,9 +1,9 @@
 #![allow(dead_code)]
 
+use core::fmt;
 use std::{
     backtrace::{Backtrace, BacktraceStatus},
     collections::HashMap,
-    fmt,
     thread::{self, ThreadId},
 };
 

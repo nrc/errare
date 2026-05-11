@@ -377,10 +377,6 @@ fn build_one(
     })
 }
 
-pub(crate) fn from_impls(input: &DeriveInput) -> Result<TokenStream2> {
-    from_impls_with_trace(input, &TraceFlags::default())
-}
-
 pub(super) fn from_impls_with_trace(
     input: &DeriveInput,
     item_trace: &TraceFlags,

@@ -52,8 +52,6 @@ mod connect {
 
     impl ConnectionError {
         pub fn io_error(err: std::io::Error) -> Self {
-            // tracing::error!("could not read {field} from {stage} message: {err}");
-
             if crate::is_network_error(&err) {
                 ConnectionError::NetworkError
             } else {
