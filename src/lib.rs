@@ -246,10 +246,14 @@ impl<T> From<std::sync::PoisonError<T>> for ErrareError {
 pub struct Config {
     /// What kind of context is supported by errare.
     pub context: Context,
+
     /// Whether errare operates in debug more. Default follows `debug_assertions`.
     ///
     /// Only checked if in a debug build, i.e., debug mode can be forced off, but not on.
     pub debug_mode: bool,
+
+    #[cfg(feature = "tracing")]
+    pub tracing_mode: TracingMode,
 }
 
 impl Config {
@@ -259,6 +263,8 @@ impl Config {
         Config {
             context: Context::default(),
             debug_mode,
+            #[cfg(feature = "tracing")]
+            tracing_mode: TracingMode::default(),
         }
     }
 }
@@ -267,6 +273,15 @@ impl Default for Config {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
+pub enum TracingMode {
+    Off,
+    OptIn,
+    #[default]
+    OptOut,
+    Force,
 }
 
 #[macro_export]

@@ -94,16 +94,15 @@ TODO:
 
 ## Features TODO
 
-- debug mode
-  - Check id or hash of error - fixup macros, test
 - map struct errors wrapping enums (and maybe enums wrapping enums ala ErrorKind - would be good
   for not logging conversions of inner errors)
 - share decls of variants for enum subsetting
 - tracing integration - in ctor and from impls
-  - opt-out by making error recoverable? Can we then store the info for logging somewhere?
-  - pluggable logging integration
+  - opt-in/out syntax
+  - add tracing calls to generated code
+  - test, docs
 - handle or ignore errors rather than `unwrap`ing
-- nostd support
+- no-std support
 - minimise dependencies
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
   - maybe in a separate crate

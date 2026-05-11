@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 tokio = []
+tracing = []
 
 [lib]
 proc-macro = true

@@ -9,10 +9,12 @@ edition = "2024"
 
 [features]
 tokio = ["dep:tokio", "errare-derive/tokio"]
+tracing = ["dep:tracing", "errare-derive/tracing"]
 
 [dependencies]
 errare-derive = { path = "errare-derive" }
 tokio = { version = "1", features = ["rt", "macros"], optional = true }
+tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
 trybuild = "1"
