@@ -11,7 +11,7 @@ use syn::{
 };
 
 use super::{
-    trace::{self, ResolvedTrace, TraceFlags},
+    trace::{self, ResolvedTrace, TraceFlags, TraceMode},
     util::{
         FromDefault, FromDefaultKey, FromDefaultValue, apply_default, context_ref_tokens,
         from_where_clause, self_prefix, unnamed_field_var, with_debug_conversion,
@@ -344,6 +344,18 @@ fn check_no_field_refs(defaults: &[FromDefault], attr: &Attribute) -> Result<()>
     Ok(())
 }
 
+fn from_resolved(from_attr: &FromAttr<'_>, resolved: &ResolvedTrace) -> ResolvedTrace {
+    let is_bare = from_attr.explicit_type.is_none() && from_attr.defaults.is_empty();
+    if is_bare && resolved.mode.is_none() && !resolved.on_drop && !resolved.no_from {
+        ResolvedTrace {
+            mode: Some(TraceMode::No),
+            ..resolved.clone()
+        }
+    } else {
+        resolved.clone()
+    }
+}
+
 fn build_one(
     input: &DeriveInput,
     vname: Option<&Ident>,
@@ -360,14 +372,15 @@ fn build_one(
         check_no_field_refs(&from_attr.defaults, from_attr.attr)?;
         build_from(vname, fields, &from_attr.defaults, from_attr.attr)?
     };
+    let adj = from_resolved(from_attr, resolved);
     let (body, where_clause) = if is_single {
         let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
         let body = with_debug_conversion(body);
-        let body = trace::with_trace_from(body, &from_ty, &type_ref, true, resolved);
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, true, &adj);
         (body, wc)
     } else {
         let (_, _, wc) = input.generics.split_for_impl();
-        let body = trace::with_trace_from(body, &from_ty, &type_ref, false, resolved);
+        let body = trace::with_trace_from(body, &from_ty, &type_ref, false, &adj);
         (body, quote! { #wc })
     };
     Ok(quote! {

@@ -94,8 +94,6 @@ TODO:
 
 ## Features TODO
 
-- trace should work for derive(From) as well as Error
-- tracing should be off by default for bare `from`
 - map struct errors wrapping enums
   - like subset_into for structs but by default clones all the fields - what does subset_into look like? Could it have better defaults? (And change the name to map?)
 - handle or ignore errors rather than `unwrap`ing

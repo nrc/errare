@@ -133,8 +133,13 @@ fn on_drop_enum_no_trace_for_unannotated_variant() {
 
 #[derive(Debug, From)]
 #[from]
-#[trace]
+#[trace(yes)]
 struct DerivedFromType(String);
+
+#[derive(Debug, From)]
+#[from]
+#[trace(on-drop)]
+struct OnDropFromType(String);
 
 #[derive(Debug, From)]
 #[from]
@@ -156,6 +161,14 @@ fn derive_from_no_from_suppresses_events() {
     setup();
     let _ = NoFromDerived::from("x".to_string());
     assert!(!logs_contain("errare: error conversion"));
+}
+
+#[traced_test]
+#[test]
+fn on_drop_from_still_traces_from() {
+    setup();
+    let _ = OnDropFromType::from("x".to_string());
+    assert!(logs_contain("errare: error conversion"));
 }
 
 #[traced_test]
