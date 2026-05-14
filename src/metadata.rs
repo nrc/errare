@@ -19,20 +19,31 @@ pub struct Metadata {
 
 impl Metadata {
     #[track_caller]
-    pub(crate) fn new(error: String) -> Self {
-        // TODO capture location in case missing backtrace, factor our from conversion
-        let source_backtrace = Backtrace::force_capture();
-        let source_backtrace = if source_backtrace.status() == BacktraceStatus::Captured {
-            Some(source_backtrace)
+    pub(crate) fn new(error: String, config: &crate::Config) -> Self {
+        // TODO capture location in case missing backtrace, factor out from conversion
+
+        let source_backtrace = if config.metadata_level.backtrace() {
+            let source_backtrace = Backtrace::force_capture();
+            if source_backtrace.status() == BacktraceStatus::Captured {
+                Some(source_backtrace)
+            } else {
+                None
+            }
         } else {
             None
+        };
+
+        let source_context = if config.metadata_level.backtrace() {
+            get_context()
+        } else {
+            HashMap::new()
         };
 
         Metadata {
             cur_error: error,
             conversions: Vec::new(),
             source_backtrace,
-            source_context: get_context(),
+            source_context,
         }
     }
 

@@ -120,6 +120,46 @@ fn set_mode(flags: &mut TraceFlags, mode: TraceMode, attr: &Attribute) -> Result
     Ok(())
 }
 
+/// Generates a 4-branch match that emits a `tracing::error!` event, conditionally
+/// including `backtrace` and `context` fields based on the runtime `tracing_level`.
+///
+/// **Precondition:** `__g: &'static ::errare::Errare` must be bound in the surrounding scope.
+fn trace_event_tokens(fixed_fields: TokenStream2, message: &str) -> TokenStream2 {
+    quote! {
+        {
+            let __errare_bt = if __g.config.tracing_level.backtrace() {
+                let __bt = ::std::backtrace::Backtrace::force_capture();
+                if __bt.status() == ::std::backtrace::BacktraceStatus::Captured {
+                    Some(__bt)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let __errare_ctx = if __g.config.tracing_level.context() {
+                __g.config.context.clone_debug()
+            } else {
+                None
+            };
+            match (__errare_bt.as_ref(), __errare_ctx.as_ref()) {
+                (Some(__bt), Some(__ctx)) => ::tracing::error!(
+                    #fixed_fields backtrace = %__bt, context = ?__ctx, #message
+                ),
+                (Some(__bt), None) => ::tracing::error!(
+                    #fixed_fields backtrace = %__bt, #message
+                ),
+                (None, Some(__ctx)) => ::tracing::error!(
+                    #fixed_fields context = ?__ctx, #message
+                ),
+                (None, None) => ::tracing::error!(
+                    #fixed_fields #message
+                ),
+            }
+        }
+    }
+}
+
 /// Wraps a constructor body to emit a tracing event after the error is created.
 /// The `body` is expected to evaluate to the constructed error value.
 pub fn with_trace_ctor(
@@ -128,23 +168,22 @@ pub fn with_trace_ctor(
     resolved: &ResolvedTrace,
 ) -> TokenStream2 {
     let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
+    let fixed = quote! { error_type = ::core::any::type_name::<#type_ref>(), };
+    let emit = trace_event_tokens(fixed, "errare: creating error");
     quote! {
         let __errare_result = { #body };
         #[cfg(feature = "tracing")]
         {
-            let __errare_should_trace = if let Ok(__g) = ::errare::Errare::get_global() {
-                match __g.config.tracing_mode {
+            if let Ok(__g) = ::errare::Errare::get_global() {
+                let __errare_should_trace = match __g.config.tracing_mode {
                     ::errare::TracingMode::Off    => false,
                     ::errare::TracingMode::Force  => #force_b,
                     ::errare::TracingMode::OptIn  => #opt_in_b,
                     ::errare::TracingMode::OptOut => #opt_out_b,
+                };
+                if __errare_should_trace {
+                    #emit
                 }
-            } else { false };
-            if __errare_should_trace {
-                ::tracing::error!(
-                    error_type = ::core::any::type_name::<#type_ref>(),
-                    "errare: creating error"
-                );
             }
         }
         __errare_result
@@ -168,24 +207,24 @@ pub fn with_trace_from(
         return body;
     }
     let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
-    let event1 = if is_single {
+    let fixed1 = if is_single {
         quote! {
-            ::tracing::error!(
-                input = ?value,
-                from_type = ::core::any::type_name::<#from_ty>(),
-                to_type = ::core::any::type_name::<#to_ref>(),
-                "errare: error conversion"
-            );
+            input = ?value,
+            from_type = ::core::any::type_name::<#from_ty>(),
+            to_type = ::core::any::type_name::<#to_ref>(),
         }
     } else {
         quote! {
-            ::tracing::error!(
-                from_type = ::core::any::type_name::<#from_ty>(),
-                to_type = ::core::any::type_name::<#to_ref>(),
-                "errare: error conversion"
-            );
+            from_type = ::core::any::type_name::<#from_ty>(),
+            to_type = ::core::any::type_name::<#to_ref>(),
         }
     };
+    let fixed2 = quote! {
+        from_type = ::core::any::type_name::<#from_ty>(),
+        to_type = ::core::any::type_name::<#to_ref>(),
+    };
+    let event1_emit = trace_event_tokens(fixed1, "errare: error conversion");
+    let event2_emit = trace_event_tokens(fixed2, "errare: error conversion done");
     quote! {
         #[cfg(feature = "tracing")]
         let __errare_should_trace_from = if let Ok(__g) = ::errare::Errare::get_global() {
@@ -197,15 +236,17 @@ pub fn with_trace_from(
             }
         } else { false };
         #[cfg(feature = "tracing")]
-        if __errare_should_trace_from { #event1 }
+        if __errare_should_trace_from {
+            if let Ok(__g) = ::errare::Errare::get_global() {
+                #event1_emit
+            }
+        }
         let __errare_result = { #body };
         #[cfg(feature = "tracing")]
         if __errare_should_trace_from {
-            ::tracing::error!(
-                from_type = ::core::any::type_name::<#from_ty>(),
-                to_type = ::core::any::type_name::<#to_ref>(),
-                "errare: error conversion done"
-            );
+            if let Ok(__g) = ::errare::Errare::get_global() {
+                #event2_emit
+            }
         }
         __errare_result
     }
@@ -223,6 +264,8 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
                 return Ok(quote! {});
             }
             let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(&resolved);
+            let fixed = quote! { error_type = ::core::any::type_name::<#name #ty_generics>(), };
+            let emit = trace_event_tokens(fixed, "errare: destroying error");
             Ok(quote! {
                 #[cfg(feature = "tracing")]
                 impl #impl_generics Drop for #name #ty_generics #where_clause {
@@ -235,10 +278,7 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
                                 ::errare::TracingMode::OptOut => #opt_out_b,
                             };
                             if __should {
-                                ::tracing::error!(
-                                    error_type = ::core::any::type_name::<#name #ty_generics>(),
-                                    "errare: destroying error"
-                                );
+                                #emit
                             }
                         }
                     }
@@ -270,6 +310,11 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
                     }
                     let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
                     let vname_str = vname.to_string();
+                    let fixed = quote! {
+                        error_type = ::core::any::type_name::<#name #ty_generics>(),
+                        variant = #vname_str,
+                    };
+                    let emit = trace_event_tokens(fixed, "errare: destroying error");
                     quote! {
                         #pattern => {
                             let __should = match __g.config.tracing_mode {
@@ -279,11 +324,7 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
                                 ::errare::TracingMode::OptOut => #opt_out_b,
                             };
                             if __should {
-                                ::tracing::error!(
-                                    error_type = ::core::any::type_name::<#name #ty_generics>(),
-                                    variant = #vname_str,
-                                    "errare: destroying error"
-                                );
+                                #emit
                             }
                         }
                     }

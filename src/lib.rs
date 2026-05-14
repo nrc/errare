@@ -148,7 +148,7 @@ impl Errare {
             }
         })?;
         if result.is_none() {
-            let mut metadata = Box::new(Metadata::new(from.clone()));
+            let mut metadata = Box::new(Metadata::new(from.clone(), &self.config));
             metadata.add_conversion(from, to);
             self.config.context.add("", metadata)?;
         }
@@ -158,10 +158,10 @@ impl Errare {
     #[doc(hidden)]
     #[cfg(debug_assertions)]
     #[track_caller]
-    pub fn create_error_metadata(&self, debug: String) -> Result<(), ErrareError> {
+    pub fn create_error_metadata(&self, error: String) -> Result<(), ErrareError> {
         self.config
             .context
-            .add("", Box::new(Metadata::new(debug)))?;
+            .add("", Box::new(Metadata::new(error, &self.config)))?;
         Ok(())
     }
 
@@ -254,7 +254,13 @@ pub struct Config {
     pub debug_mode: bool,
 
     #[cfg(feature = "tracing")]
+    pub tracing_level: TracingLevel,
+
+    #[cfg(feature = "tracing")]
     pub tracing_mode: TracingMode,
+
+    #[cfg(debug_assertions)]
+    pub metadata_level: TracingLevel,
 }
 
 impl Config {
@@ -265,7 +271,11 @@ impl Config {
             context: Context::default(),
             debug_mode,
             #[cfg(feature = "tracing")]
+            tracing_level: TracingLevel::Minimal,
+            #[cfg(feature = "tracing")]
             tracing_mode: TracingMode::default(),
+            #[cfg(debug_assertions)]
+            metadata_level: TracingLevel::Verbose,
         }
     }
 }
@@ -283,6 +293,24 @@ pub enum TracingMode {
     #[default]
     OptOut,
     Force,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum TracingLevel {
+    Minimal,
+    Backtrace,
+    Context,
+    Verbose,
+}
+
+impl TracingLevel {
+    pub fn backtrace(self) -> bool {
+        matches!(self, Self::Backtrace | Self::Verbose)
+    }
+
+    pub fn context(self) -> bool {
+        matches!(self, Self::Context | Self::Verbose)
+    }
 }
 
 #[macro_export]

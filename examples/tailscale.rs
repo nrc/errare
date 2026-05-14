@@ -1,136 +1,9 @@
-pub mod foreign {
-    //! Mock types which would otherwise come from dependencies.
+//! TODO an overview of what is going on.
 
-    #[derive(Debug, Clone)]
-    pub struct SerdeError;
-
-    #[derive(Debug, Clone)]
-    pub struct HttpError;
-
-    #[derive(Debug, Clone, errare::Display)]
-    #[display("https://www.ncameron.org/")]
-    pub struct Url;
-
-    #[derive(Debug, Clone)]
-    pub struct UrlParseError;
-}
-
-mod connect {
-    #[derive(errare::Error, Debug, Clone)]
-    #[from(Self::io_error(@std::io::Error))]
-    #[subsets(crate::Error)]
-    pub enum ConnectionError {
-        #[display("internal error during connection: {0}")]
-        #[from]
-        #[subset_into(Internal(.0, crate::Operation::ConnectToControlServer))]
-        Internal(InternalErrorKind),
-
-        #[display("Network error")]
-        #[subset_into(NetworkError(crate::Operation::ConnectToControlServer))]
-        NetworkError,
-    }
-
-    #[derive(Debug, Clone, Copy, Eq, PartialEq, errare::Display, errare::From)]
-    #[errare::subsets(crate::InternalErrorKind)]
-    pub enum InternalErrorKind {
-        #[display("URL parsing error")]
-        #[from(@crate::foreign::UrlParseError)]
-        Url,
-        #[display("unsuccessful HTTP request or upgrade")]
-        #[from(@crate::foreign::HttpError)]
-        Http,
-        #[display("serialization/deserialization error")]
-        #[from(@crate::foreign::SerdeError)]
-        SerDe,
-        #[display("message format error")]
-        MessageFormat,
-        #[display("I/O error")]
-        Io,
-        #[display("challenge too long")]
-        Challenge,
-    }
-
-    impl ConnectionError {
-        pub fn io_error(err: std::io::Error) -> Self {
-            if crate::is_network_error(&err) {
-                ConnectionError::NetworkError
-            } else {
-                ConnectionError::Internal(InternalErrorKind::Io)
-            }
-        }
-    }
-}
-
-mod map_stream {
-    #[derive(errare::Error, Debug, Clone)]
-    #[subsets(crate::InternalErrorKind)]
-    #[subsets(crate::Error into Internal(@, crate::Operation::MapRequest))]
-    pub enum MapStreamError {
-        #[display("serialization error")]
-        #[from(@crate::foreign::SerdeError)]
-        SerDe,
-        #[display("unsuccessful HTTP request or upgrade")]
-        #[from(@crate::foreign::HttpError)]
-        Http,
-    }
-}
-
-mod ping {
-    #[derive(errare::Error, Debug, Clone)]
-    pub enum PingError {
-        #[display("HTTP error")]
-        #[from(@crate::foreign::HttpError)]
-        HttpError,
-        #[display("internal error during ping: {0}")]
-        #[from(@crate::foreign::UrlParseError, .0 =InternalErrorKind::Url)]
-        InternalError(InternalErrorKind),
-    }
-
-    #[derive(Debug, Copy, Clone, Eq, PartialEq, errare::Display)]
-    #[errare::subsets(crate::InternalErrorKind)]
-    pub enum InternalErrorKind {
-        #[display("URL parsing error")]
-        Url,
-        #[display("Ping request with invalid format (missing payload)")]
-        MessageFormat,
-    }
-}
-
-mod register {
-    use crate::foreign::Url;
-
-    #[derive(errare::Error, Debug, Clone)]
-    #[subsets(crate::Error)]
-    pub enum RegistrationError {
-        #[display("machine was not authorized by control to join tailnet")]
-        #[subset_into(
-            Some(u) => MachineNotAuthorized(u),
-            None => Internal(crate::InternalErrorKind::MachineAuthorization, crate::Operation::Registration),
-        )]
-        MachineNotAuthorized(Option<Url>),
-
-        #[display("error during registration: {0}")]
-        #[from]
-        #[subset_into(Internal(.0, crate::Operation::Registration))]
-        Internal(InternalErrorKind),
-    }
-
-    #[derive(Debug, Copy, Clone, errare::Display, errare::From)]
-    #[errare::subsets(crate::InternalErrorKind)]
-    pub enum InternalErrorKind {
-        #[display("URL parsing error")]
-        #[from(@crate::foreign::UrlParseError)]
-        Url,
-        #[display("serialization/deserialization error")]
-        #[from(@crate::foreign::SerdeError)]
-        SerDe,
-        #[display("invalid UTF8")]
-        #[from(@core::str::Utf8Error)]
-        Utf8,
-        #[display("HTTP error")]
-        #[from(@crate::foreign::HttpError)]
-        Http,
-    }
+#[errare::main]
+pub fn main() -> Result<(), Error> {
+    // TODO use the errors
+    Ok(())
 }
 
 pub use ping::PingError;
@@ -220,6 +93,124 @@ pub enum Operation {
     Registration,
 }
 
+mod connect {
+    #[derive(errare::Error, Debug, Clone)]
+    #[from(Self::io_error(@std::io::Error))]
+    #[subsets(crate::Error)]
+    pub enum ConnectionError {
+        #[display("internal error during connection: {0}")]
+        #[from]
+        #[subset_into(Internal(.0, crate::Operation::ConnectToControlServer))]
+        Internal(InternalErrorKind),
+
+        #[display("Network error")]
+        #[subset_into(NetworkError(crate::Operation::ConnectToControlServer))]
+        NetworkError,
+    }
+
+    #[derive(Debug, Clone, Copy, Eq, PartialEq, errare::Display, errare::From)]
+    #[errare::subsets(crate::InternalErrorKind)]
+    pub enum InternalErrorKind {
+        #[display("URL parsing error")]
+        #[from(@crate::foreign::UrlParseError)]
+        Url,
+        #[display("unsuccessful HTTP request or upgrade")]
+        #[from(@crate::foreign::HttpError)]
+        Http,
+        #[display("serialization/deserialization error")]
+        #[from(@crate::foreign::SerdeError)]
+        SerDe,
+        #[display("message format error")]
+        MessageFormat,
+        #[display("I/O error")]
+        Io,
+        #[display("challenge too long")]
+        Challenge,
+    }
+
+    impl ConnectionError {
+        pub fn io_error(err: std::io::Error) -> Self {
+            if crate::is_network_error(&err) {
+                ConnectionError::NetworkError
+            } else {
+                ConnectionError::Internal(InternalErrorKind::Io)
+            }
+        }
+    }
+}
+
+mod map_stream {
+    #[derive(errare::Error, Debug, Clone)]
+    #[subsets(crate::InternalErrorKind)]
+    #[subsets(crate::Error into Internal(@, crate::Operation::MapRequest))]
+    pub enum MapStreamError {
+        #[display("serialization error")]
+        #[from(@crate::foreign::SerdeError)]
+        SerDe,
+        #[display("unsuccessful HTTP request or upgrade")]
+        #[from(@crate::foreign::HttpError)]
+        Http,
+    }
+}
+
+mod ping {
+    #[derive(errare::Error, Debug, Clone)]
+    pub enum PingError {
+        #[display("HTTP error")]
+        #[from(@crate::foreign::HttpError)]
+        HttpError,
+        #[display("internal error during ping: {0}")]
+        #[from(@crate::foreign::UrlParseError, .0 = InternalErrorKind::Url)]
+        InternalError(InternalErrorKind),
+    }
+
+    #[derive(Debug, Copy, Clone, Eq, PartialEq, errare::Display)]
+    #[errare::subsets(crate::InternalErrorKind)]
+    pub enum InternalErrorKind {
+        #[display("URL parsing error")]
+        Url,
+        #[display("Ping request with invalid format (missing payload)")]
+        MessageFormat,
+    }
+}
+
+mod register {
+    use crate::foreign::Url;
+
+    #[derive(errare::Error, Debug, Clone)]
+    #[subsets(crate::Error)]
+    pub enum RegistrationError {
+        #[display("machine was not authorized by control to join tailnet")]
+        #[subset_into(
+            Some(u) => MachineNotAuthorized(u),
+            None => Internal(crate::InternalErrorKind::MachineAuthorization, crate::Operation::Registration),
+        )]
+        MachineNotAuthorized(Option<Url>),
+
+        #[display("error during registration: {0}")]
+        #[from]
+        #[subset_into(Internal(.0, crate::Operation::Registration))]
+        Internal(InternalErrorKind),
+    }
+
+    #[derive(Debug, Copy, Clone, errare::Display, errare::From)]
+    #[errare::subsets(crate::InternalErrorKind)]
+    pub enum InternalErrorKind {
+        #[display("URL parsing error")]
+        #[from(@crate::foreign::UrlParseError)]
+        Url,
+        #[display("serialization/deserialization error")]
+        #[from(@crate::foreign::SerdeError)]
+        SerDe,
+        #[display("invalid UTF8")]
+        #[from(@core::str::Utf8Error)]
+        Utf8,
+        #[display("HTTP error")]
+        #[from(@crate::foreign::HttpError)]
+        Http,
+    }
+}
+
 /// Returns true if the input io error should be classed as a network error.
 fn is_network_error(err: &std::io::Error) -> bool {
     use std::io::ErrorKind::*;
@@ -239,8 +230,19 @@ fn is_network_error(err: &std::io::Error) -> bool {
     )
 }
 
-#[errare::main]
-pub fn main() -> Result<(), Error> {
-    // TODO use the errors
-    Ok(())
+pub mod foreign {
+    //! Mock types which would otherwise come from dependencies.
+
+    #[derive(Debug, Clone)]
+    pub struct SerdeError;
+
+    #[derive(Debug, Clone)]
+    pub struct HttpError;
+
+    #[derive(Debug, Clone, errare::Display)]
+    #[display("https://www.ncameron.org/")]
+    pub struct Url;
+
+    #[derive(Debug, Clone)]
+    pub struct UrlParseError;
 }

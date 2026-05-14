@@ -102,8 +102,7 @@ impl Context {
         }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn clone_debug(&self) -> Option<HashMap<ContextKey, String>> {
+    pub fn clone_debug(&self) -> Option<HashMap<ContextKey, String>> {
         fn clone_debug_inner(
             inner: &HashMap<ContextKey, ContextValue>,
         ) -> Option<HashMap<ContextKey, String>> {
