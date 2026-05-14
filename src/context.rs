@@ -220,8 +220,7 @@ mod test {
                 .unwrap();
                 e.get_context::<&'static str>("ttl_foo").unwrap_err();
             },
-        )
-        .unwrap();
+        );
     }
 
     #[test]

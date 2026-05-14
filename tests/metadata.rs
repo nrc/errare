@@ -142,7 +142,8 @@ fn from_without_prior_constructor_creates_metadata() {
 fn context_captured_at_construction() {
     let err = errare::with_context!(request_id = "req-99".to_string() => {
         InnerError::new("ctx test")
-    });
+    })
+    .unwrap();
     let er = Errare::get_global().unwrap();
     er.with_error_metadata(&err, |m| {
         assert!(
@@ -178,7 +179,8 @@ fn context_captured_at_construction_not_conversion() {
     // since it was captured when InnerError was constructed, not during From.
     let middle = errare::with_context!(convert_ctx = "late".to_string() => {
         MiddleError::from(inner)
-    });
+    })
+    .unwrap();
     let er = Errare::get_global().unwrap();
     er.with_error_metadata(&middle, |m| {
         assert!(

@@ -13,7 +13,8 @@ pub struct CtorNamed {
 fn ctor_context_ref_named() {
     let err = errare::with_context!(operation = "upload".to_string() => {
         CtorNamed::with_defaults("failed")
-    });
+    })
+    .unwrap();
     assert_eq!(err.op, "upload");
     assert_eq!(err.msg, "failed");
 }
@@ -26,7 +27,8 @@ pub struct CtorTuple(pub String, pub String);
 fn ctor_context_ref_tuple() {
     let err = errare::with_context!(operation = "export".to_string() => {
         CtorTuple::with_defaults("msg")
-    });
+    })
+    .unwrap();
     assert_eq!(err.1, "export");
 }
 
@@ -43,7 +45,8 @@ pub struct FromNamed {
 fn from_context_ref_named() {
     let err = errare::with_context!(operation = "download".to_string() => {
         FromNamed::from("disk full".to_string())
-    });
+    })
+    .unwrap();
     assert_eq!(err.op, "download");
     assert_eq!(err.msg, "disk full");
 }
@@ -58,7 +61,8 @@ pub enum FromEnum {
 fn from_context_ref_enum_variant() {
     let err = errare::with_context!(operation = "list".to_string() => {
         FromEnum::from("timeout".to_string())
-    });
+    })
+    .unwrap();
     assert!(matches!(&err, FromEnum::Request { op, .. } if op == "list"));
 }
 
@@ -80,7 +84,8 @@ pub struct ExplicitCtx {
 fn from_explicit_context_ref() {
     let err = errare::with_context!(operation = "sync".to_string() => {
         ExplicitCtx::from(Src { msg: "connection lost".to_string() })
-    });
+    })
+    .unwrap();
     assert_eq!(err.msg, "connection lost");
     assert_eq!(err.op, "sync");
 }
@@ -103,7 +108,8 @@ fn make_fn_ctx(op: String, msg: String) -> FnCallCtx {
 fn from_fn_call_context_ref() {
     let err = errare::with_context!(operation = "export".to_string() => {
         FnCallCtx::from("send failed".to_string())
-    });
+    })
+    .unwrap();
     assert_eq!(err.op, "export");
     assert_eq!(err.msg, "send failed");
 }
@@ -124,7 +130,8 @@ fn make_fn_ctx2(msg: String, op: String) -> FnCallCtx2 {
 fn from_fn_call_context_ref_reversed() {
     let err = errare::with_context!(operation = "export".to_string() => {
         FnCallCtx2::from("send failed".to_string())
-    });
+    })
+    .unwrap();
     assert_eq!(err.op, "export");
     assert_eq!(err.msg, "send failed");
 }
@@ -150,7 +157,8 @@ pub enum FullError {
 fn subset_into_context_ref() {
     let full = errare::with_context!(operation = "connect".to_string() => {
         FullError::from(SmallError::conn("refused"))
-    });
+    })
+    .unwrap();
     assert!(matches!(&full, FullError::Network(op, _) if op == "connect"));
 }
 
@@ -169,7 +177,8 @@ pub enum Wrapper {
 fn subsets_into_vie_context_ref() {
     let w = errare::with_context!(operation = "wrap".to_string() => {
         Wrapper::from(Source("data".to_string()))
-    });
+    })
+    .unwrap();
     assert!(matches!(&w, Wrapper::Boxed(op, _) if op == "wrap"));
 }
 
@@ -183,7 +192,8 @@ fn with_context() {
         assert_eq!(foo, 42);
         let bar: &str = e.get_context("bar").unwrap();
         assert_eq!(bar, "hello");
-    });
+    })
+    .unwrap();
 }
 
 #[cfg(not(debug_assertions))]
@@ -196,6 +206,7 @@ fn with_context_debug() {
         e.get_context::<u32>("foo").unwrap_err();
         e.get_context::<&str>("bar").unwrap_err();
         ran = true;
-    });
+    })
+    .unwrap();
     assert!(ran);
 }

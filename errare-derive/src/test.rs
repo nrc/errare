@@ -12,22 +12,20 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
                 ::errare::Errare::run(::errare::Config::default(), |e| async move {
                     let _ = ::errare::Errare::set_global(e);
                     #body
-                }).await.unwrap()
+                }).await
             }
         };
         *func.block = new_block;
         func.attrs.insert(0, syn::parse_quote!(#[tokio::test]));
     } else {
         let init: syn::Stmt = syn::parse_quote! {
-            let e = ::errare::Errare::init(::errare::Config {
+            if let Ok(e) = ::errare::Errare::init(::errare::Config {
                 context: ::errare::Context::ThreadLocal,
                 ..::errare::Config::default()
-            }).unwrap();
+            }) {
+                let _ = ::errare::Errare::set_global(e);
+            }
         };
-        let set_global: syn::Stmt = syn::parse_quote! {
-            let _ = ::errare::Errare::set_global(e);
-        };
-        func.block.stmts.insert(0, set_global);
         func.block.stmts.insert(0, init);
         func.attrs.insert(0, syn::parse_quote!(#[test]));
     }

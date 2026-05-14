@@ -105,7 +105,9 @@ pub fn apply_default(expr: &Expr, ty: &Type) -> TokenStream2 {
 
 pub fn context_ref_tokens(key: &Ident) -> TokenStream2 {
     let key_str = key.to_string();
-    quote! { ::errare::Errare::get_global().unwrap().get_context(#key_str).unwrap() }
+    let msg1 = format!("errare: global not initialized for context lookup `{key_str}`");
+    let msg2 = format!("errare: context key `{key_str}` not found");
+    quote! { ::errare::Errare::get_global().expect(#msg1).get_context(#key_str).expect(#msg2) }
 }
 
 pub fn with_debug_conversion(body: TokenStream2) -> TokenStream2 {

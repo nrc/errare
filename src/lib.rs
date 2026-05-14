@@ -31,36 +31,33 @@ impl Errare {
     }
 
     #[cfg(feature = "tokio")]
-    pub fn run_sync<T>(config: Config, f: impl FnOnce(Errare) -> T) -> Result<T, ErrareError> {
+    pub fn run_sync<T>(config: Config, f: impl FnOnce(Errare) -> T) -> T {
         let e = Errare {
             config: Config {
                 context: Context::TokioTaskLocal,
                 ..config
             },
         };
-        Ok(context::TASK_LOCAL_CONTEXT.sync_scope(
+        context::TASK_LOCAL_CONTEXT.sync_scope(
             core::cell::RefCell::new(std::collections::HashMap::new()),
             move || f(e),
-        ))
+        )
     }
 
     #[cfg(feature = "tokio")]
-    pub async fn run<T>(
-        config: Config,
-        f: impl AsyncFnOnce(Errare) -> T,
-    ) -> Result<T, ErrareError> {
+    pub async fn run<T>(config: Config, f: impl AsyncFnOnce(Errare) -> T) -> T {
         let e = Errare {
             config: Config {
                 context: Context::TokioTaskLocal,
                 ..config
             },
         };
-        Ok(context::TASK_LOCAL_CONTEXT
+        context::TASK_LOCAL_CONTEXT
             .scope(
                 core::cell::RefCell::new(std::collections::HashMap::new()),
                 async move { f(e).await },
             )
-            .await)
+            .await
     }
 
     /// Execute `f` with some data saved to errare's context.
@@ -121,11 +118,8 @@ impl Errare {
     ) -> Result<T, ErrareError> {
         let result = self.config.context.with("", |v| {
             let metadata = v.downcast_ref::<Metadata>().unwrap();
-            if metadata.matches(&debug_str(error)) {
-                f(metadata)
-            } else {
-                panic!("Non-matching error");
-            }
+            debug_assert!(metadata.matches(&debug_str(error)));
+            f(metadata)
         })?;
 
         let Some(result) = result else {
@@ -141,11 +135,8 @@ impl Errare {
     pub fn track_conversion(&self, from: String, to: String) -> Result<(), ErrareError> {
         let result = self.config.context.with_mut("", |v| {
             let metadata = v.downcast_mut::<Metadata>().unwrap();
-            if metadata.matches(&from) {
-                metadata.add_conversion(from.clone(), to.clone());
-            } else {
-                panic!("Non-matching error")
-            }
+            debug_assert!(metadata.matches(&from));
+            metadata.add_conversion(from.clone(), to.clone());
         })?;
         if result.is_none() {
             let mut metadata = Box::new(Metadata::new(from.clone(), &self.config));
@@ -171,11 +162,8 @@ impl Errare {
 
         #[cfg(debug_assertions)]
         if let Ok(extended) = self.with_error_metadata(error, |metadata| {
-            if metadata.matches(&debug_str(error)) {
-                format!("{result}\n\n{metadata}")
-            } else {
-                panic!("Non-matching error")
-            }
+            debug_assert!(metadata.matches(&debug_str(error)));
+            format!("{result}\n\n{metadata}")
         }) {
             result = extended;
         }
@@ -196,7 +184,7 @@ impl Errare {
 fn debug_str(error: &impl core::error::Error) -> String {
     use core::fmt::Write;
     let mut buf = String::new();
-    write!(&mut buf, "{error:#?}").unwrap();
+    let _ = write!(&mut buf, "{error:#?}");
     buf
 }
 
@@ -316,9 +304,10 @@ impl TracingLevel {
 #[macro_export]
 macro_rules! with_context {
     ($($key:ident = $value:expr),* => $body:block) => {{
-        let er = Errare::get_global().unwrap();
-        er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
-            .unwrap()
+        match Errare::get_global() {
+            Ok(er) => er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body),
+            Err(e) => Err(e),
+        }
     }};
 }
 
@@ -326,10 +315,11 @@ macro_rules! with_context {
 #[macro_export]
 macro_rules! with_debug_context {
     ($($key:ident = $value:expr),* => $body:block) => {{
-        let er = Errare::get_global().unwrap();
-        if er.config.debug_mode {
-            er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
-                .unwrap()
+        match Errare::get_global() {
+            Ok(er) => if er.config.debug_mode {
+                er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body)
+            },
+            Err(e) => Err(e),
         }
     }};
 }
