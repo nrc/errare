@@ -22,6 +22,8 @@ pub struct Errare {
     pub config: Config,
 }
 
+const METADATA_CONTEXT_KEY: &str = "";
+
 impl Errare {
     /// Initialize errare with the given configutation.
     ///
@@ -116,7 +118,7 @@ impl Errare {
         error: &impl core::error::Error,
         f: impl FnOnce(&Metadata) -> T,
     ) -> Result<T, ErrareError> {
-        let result = self.config.context.with("", |v| {
+        let result = self.config.context.with(METADATA_CONTEXT_KEY, |v| {
             let metadata = v.downcast_ref::<Metadata>().unwrap();
             debug_assert!(metadata.matches(&debug_str(error)));
             f(metadata)
@@ -133,7 +135,7 @@ impl Errare {
     #[cfg(debug_assertions)]
     #[track_caller]
     pub fn track_conversion(&self, from: String, to: String) -> Result<(), ErrareError> {
-        let result = self.config.context.with_mut("", |v| {
+        let result = self.config.context.with_mut(METADATA_CONTEXT_KEY, |v| {
             let metadata = v.downcast_mut::<Metadata>().unwrap();
             debug_assert!(metadata.matches(&from));
             metadata.add_conversion(from.clone(), to.clone());
@@ -141,7 +143,7 @@ impl Errare {
         if result.is_none() {
             let mut metadata = Box::new(Metadata::new(from.clone(), &self.config));
             metadata.add_conversion(from, to);
-            self.config.context.add("", metadata)?;
+            self.config.context.add(METADATA_CONTEXT_KEY, metadata)?;
         }
         Ok(())
     }
@@ -150,9 +152,10 @@ impl Errare {
     #[cfg(debug_assertions)]
     #[track_caller]
     pub fn create_error_metadata(&self, error: String) -> Result<(), ErrareError> {
-        self.config
-            .context
-            .add("", Box::new(Metadata::new(error, &self.config)))?;
+        self.config.context.add(
+            METADATA_CONTEXT_KEY,
+            Box::new(Metadata::new(error, &self.config)),
+        )?;
         Ok(())
     }
 
