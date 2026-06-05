@@ -115,7 +115,7 @@ fn chained_conversions_all_recorded() {
 }
 
 // A From conversion without a prior errare constructor still creates metadata
-// (track_conversion falls back to create_error_metadata when key "" is absent).
+// (track_conversion falls back to create_error_metadata when key METADATA_CONTEXT_KEY is absent).
 #[cfg(debug_assertions)]
 #[errare::test]
 fn from_without_prior_constructor_creates_metadata() {
