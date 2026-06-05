@@ -307,7 +307,7 @@ impl TracingLevel {
 #[macro_export]
 macro_rules! with_context {
     ($($key:ident = $value:expr),* => $body:block) => {{
-        match Errare::get_global() {
+        match $crate::Errare::get_global() {
             Ok(er) => er.with_context([$((stringify!($key), Box::new($value) as $crate::ContextValue)),*], || $body),
             Err(e) => Err(e),
         }
