@@ -1,7 +1,10 @@
 [package]
 name = "errare-derive"
-version = "0.1.0"
-edition = "2024"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Derive macros for the Errare crate"
 
 [features]
 tokio = []
@@ -14,3 +17,6 @@ proc-macro = true
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"
+
+[lints]
+workspace = true

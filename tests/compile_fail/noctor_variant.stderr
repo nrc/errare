@@ -4,7 +4,6 @@ error[E0277]: `NoctorVariant` doesn't implement `Debug`
 4 | enum NoctorVariant {
   |      ^^^^^^^^^^^^^ the trait `Debug` is not implemented for `NoctorVariant`
   |
-  = note: add `#[derive(Debug)]` to `NoctorVariant` or manually `impl Debug for NoctorVariant`
 note: required by a bound in `std::error::Error`
  --> $RUST/core/src/error.rs
   |
@@ -16,30 +15,23 @@ help: consider annotating `NoctorVariant` with `#[derive(Debug)]`
 5 | enum NoctorVariant {
   |
 
-error[E0277]: `NoctorVariant` doesn't implement `Debug`
+error[E0277]: `&NoctorVariant` doesn't implement `Debug`
  --> tests/compile_fail/noctor_variant.rs:3:10
   |
 3 | #[derive(Error)]
-  |          ^^^^^ `NoctorVariant` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |          ^^^^^ `&NoctorVariant` cannot be formatted using `{:?}` because it doesn't implement `Debug`
   |
-  = help: the trait `Debug` is not implemented for `NoctorVariant`
-  = note: add `#[derive(Debug)]` to `NoctorVariant` or manually `impl Debug for NoctorVariant`
-  = note: required for `&NoctorVariant` to implement `Debug`
+  = help: the trait `Debug` is not implemented for `&NoctorVariant`
   = note: this error originates in the macro `$crate::__export::format_args` which comes from the expansion of the derive macro `Error` (in Nightly builds, run with -Z macro-backtrace for more info)
-help: consider annotating `NoctorVariant` with `#[derive(Debug)]`
-  |
-4 + #[derive(Debug)]
-5 | enum NoctorVariant {
-  |
 
-error[E0599]: no variant or associated item named `skipped` found for enum `NoctorVariant` in the current scope
+error[E0599]: no variant, associated function, or constant named `skipped` found for enum `NoctorVariant` in the current scope
   --> tests/compile_fail/noctor_variant.rs:11:28
    |
  4 | enum NoctorVariant {
-   | ------------------ variant or associated item `skipped` not found for this enum
+   | ------------------ variant, associated function, or constant `skipped` not found for this enum
 ...
 11 |     let _ = NoctorVariant::skipped();
-   |                            ^^^^^^^ variant or associated item not found in `NoctorVariant`
+   |                            ^^^^^^^ variant, associated function, or constant not found in `NoctorVariant`
    |
 note: if you're trying to build a new `NoctorVariant` consider using one of the following associated functions:
       NoctorVariant::generated
