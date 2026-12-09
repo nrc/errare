@@ -96,7 +96,6 @@ TODO:
 
 - map struct errors wrapping enums
   - like subset_into for structs but by default clones all the fields - what does subset_into look like? Could it have better defaults? (And change the name to map?)
-- handle or ignore errors rather than `unwrap`ing
 - support dynamically limiting logging to certain errors or modules
 - share decls of variants for enum subsetting
 - no-std support

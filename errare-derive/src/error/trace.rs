@@ -120,6 +120,13 @@ fn set_mode(flags: &mut TraceFlags, mode: TraceMode, attr: &Attribute) -> Result
     Ok(())
 }
 
+/// Whether errare was built with its `tracing` feature, which turns on this crate's.
+///
+/// Decided here, when the macro expands, rather than by emitting `#[cfg(feature = "tracing")]`:
+/// an emitted `cfg` is read against the features of the crate using the derive, which neither
+/// knows nor declares errare's, and so is warned about as unexpected and never true.
+const TRACING: bool = cfg!(feature = "tracing");
+
 /// Generates a 4-branch match that emits a `tracing::error!` event, conditionally
 /// including `backtrace` and `context` fields based on the runtime `tracing_level`.
 ///
@@ -167,12 +174,14 @@ pub fn with_trace_ctor(
     type_ref: &TokenStream2,
     resolved: &ResolvedTrace,
 ) -> TokenStream2 {
+    if !TRACING {
+        return body;
+    }
     let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
     let fixed = quote! { error_type = ::core::any::type_name::<#type_ref>(), };
     let emit = trace_event_tokens(fixed, "errare: creating error");
     quote! {
         let __errare_result = { #body };
-        #[cfg(feature = "tracing")]
         {
             if let Ok(__g) = ::errare::Errare::get_global() {
                 let __errare_should_trace = match __g.config.tracing_mode {
@@ -195,7 +204,8 @@ pub fn with_trace_ctor(
 /// - Event 1 fires before the body (input `value` is still accessible).
 /// - Event 2 fires after the body.
 /// - When `is_single` is true, event 1 includes the input value formatted with Debug.
-/// - When `resolved.no_from` is true, returns `body` unchanged.
+/// - When `resolved.no_from` is true, or errare is built without `tracing`, returns `body`
+///   unchanged.
 pub fn with_trace_from(
     body: TokenStream2,
     from_ty: &TokenStream2,
@@ -203,7 +213,7 @@ pub fn with_trace_from(
     is_single: bool,
     resolved: &ResolvedTrace,
 ) -> TokenStream2 {
-    if resolved.no_from {
+    if !TRACING || resolved.no_from {
         return body;
     }
     let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
@@ -226,7 +236,6 @@ pub fn with_trace_from(
     let event1_emit = trace_event_tokens(fixed1, "errare: error conversion");
     let event2_emit = trace_event_tokens(fixed2, "errare: error conversion done");
     quote! {
-        #[cfg(feature = "tracing")]
         let __errare_should_trace_from = if let Ok(__g) = ::errare::Errare::get_global() {
             match __g.config.tracing_mode {
                 ::errare::TracingMode::Off    => false,
@@ -235,14 +244,12 @@ pub fn with_trace_from(
                 ::errare::TracingMode::OptOut => #opt_out_b,
             }
         } else { false };
-        #[cfg(feature = "tracing")]
         if __errare_should_trace_from {
             if let Ok(__g) = ::errare::Errare::get_global() {
                 #event1_emit
             }
         }
         let __errare_result = { #body };
-        #[cfg(feature = "tracing")]
         if __errare_should_trace_from {
             if let Ok(__g) = ::errare::Errare::get_global() {
                 #event2_emit
@@ -253,8 +260,11 @@ pub fn with_trace_from(
 }
 
 /// Generates an `impl Drop` for the type if any `on_drop` flag is set.
-/// Entire impl is wrapped in `#[cfg(feature = "tracing")]`.
+/// Generates nothing when errare is built without `tracing`.
 pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<TokenStream2> {
+    if !TRACING {
+        return Ok(quote! {});
+    }
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     match &input.data {
@@ -267,7 +277,6 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
             let fixed = quote! { error_type = ::core::any::type_name::<#name #ty_generics>(), };
             let emit = trace_event_tokens(fixed, "errare: destroying error");
             Ok(quote! {
-                #[cfg(feature = "tracing")]
                 impl #impl_generics Drop for #name #ty_generics #where_clause {
                     fn drop(&mut self) {
                         if let Ok(__g) = ::errare::Errare::get_global() {
@@ -332,7 +341,6 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
                 .collect();
 
             Ok(quote! {
-                #[cfg(feature = "tracing")]
                 impl #impl_generics Drop for #name #ty_generics #where_clause {
                     fn drop(&mut self) {
                         if let Ok(__g) = ::errare::Errare::get_global() {
