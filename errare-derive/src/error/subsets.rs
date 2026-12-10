@@ -1,21 +1,100 @@
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 use syn::{
-    Data, DeriveInput, Error, Expr, Fields, Ident, Index, LitInt, Meta, Pat, Result,
+    Data, DeriveInput, Error, Expr, Fields, Ident, Member, Meta, Pat, Result, parse::Parse,
     punctuated::Punctuated,
 };
 
-use super::util::{
-    FromDefaultKey, context_ref_tokens, from_where_clause, unnamed_field_var, with_debug_conversion,
+use super::{
+    trace::on_drop_attr,
+    util::{
+        FromDefaultKey, binding_pattern, context_ref_tokens, from_where_clause, parse_context_ref,
+        unnamed_field_var, with_debug_conversion,
+    },
 };
 
 mod kw {
     syn::custom_keyword!(into);
 }
 
-// ── IntoVIE types (for `#[subsets(Target into VIE)]`) ────────────────────────
+// ── Variant instantiation expressions ────────────────────────────────────────
 
-/// An argument in an `into` variant instantiation expression (VIE).
+/// A variant instantiation expression (VIE): `Variant`, `Variant(args...)`, or
+/// `Variant { field: arg, ... }`, generic over the kind of argument.
+pub(crate) struct Vie<A> {
+    variant: Ident,
+    fields: VieFields<A>,
+}
+
+enum VieFields<A> {
+    Unit,
+    Tuple(Vec<A>),
+    Named(Vec<(Ident, A)>),
+}
+
+impl<A: Parse> Parse for Vie<A> {
+    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
+        let variant: Ident = input.parse()?;
+        let fields = if input.peek(syn::token::Paren) {
+            let inner;
+            syn::parenthesized!(inner in input);
+            VieFields::Tuple(
+                Punctuated::<A, syn::Token![,]>::parse_terminated(&inner)?
+                    .into_iter()
+                    .collect(),
+            )
+        } else if input.peek(syn::token::Brace) {
+            let inner;
+            syn::braced!(inner in input);
+            let named =
+                Punctuated::<(Ident, A), syn::Token![,]>::parse_terminated_with(&inner, |input| {
+                    let name: Ident = input.parse()?;
+                    let _: syn::Token![:] = input.parse()?;
+                    Ok((name, input.parse()?))
+                })?;
+            VieFields::Named(named.into_iter().collect())
+        } else {
+            VieFields::Unit
+        };
+        Ok(Vie { variant, fields })
+    }
+}
+
+impl<A> Vie<A> {
+    fn args(&self) -> Vec<&A> {
+        match &self.fields {
+            VieFields::Unit => vec![],
+            VieFields::Tuple(args) => args.iter().collect(),
+            VieFields::Named(fields) => fields.iter().map(|(_, a)| a).collect(),
+        }
+    }
+
+    /// `target::Variant(...)` etc., with each argument emitted by `emit`.
+    fn construct(
+        &self,
+        target: &syn::Path,
+        mut emit: impl FnMut(&A) -> Result<TokenStream2>,
+    ) -> Result<TokenStream2> {
+        let vname = &self.variant;
+        Ok(match &self.fields {
+            VieFields::Unit => quote! { #target::#vname },
+            VieFields::Tuple(args) => {
+                let args = args.iter().map(emit).collect::<Result<Vec<_>>>()?;
+                quote! { #target::#vname(#(#args),*) }
+            }
+            VieFields::Named(fields) => {
+                let names = fields.iter().map(|(n, _)| n);
+                let args = fields
+                    .iter()
+                    .map(|(_, a)| emit(a))
+                    .collect::<Result<Vec<_>>>()?;
+                quote! { #target::#vname { #(#names: #args),* } }
+            }
+        })
+    }
+}
+
+/// An argument in an `into` VIE (for `#[subsets(Target into VIE)]`).
 ///
 /// - `@` → `value` (the whole input); valid for both struct and enum sources.
 /// - `@.f` or `.f` → `value.f` (field access); valid for struct sources only.
@@ -27,25 +106,19 @@ pub(crate) enum IntoVieArg {
     ContextRef(Ident),
 }
 
-impl syn::parse::Parse for IntoVieArg {
+impl Parse for IntoVieArg {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        if input.peek(syn::Token![@]) {
+        let at = input.peek(syn::Token![@]);
+        if at {
             let _: syn::Token![@] = input.parse()?;
-            if input.peek(syn::Token![.]) {
-                let _: syn::Token![.] = input.parse()?;
-                let (key, span) = parse_key_with_span(input)?;
-                Ok(IntoVieArg::FieldAccess(key, span))
-            } else {
-                Ok(IntoVieArg::InputValue)
-            }
-        } else if input.peek(syn::Token![.]) {
+        }
+        if input.peek(syn::Token![.]) {
             let _: syn::Token![.] = input.parse()?;
-            let (key, span) = parse_key_with_span(input)?;
-            Ok(IntoVieArg::FieldAccess(key, span))
-        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
-            let _: syn::Token![*] = input.parse()?;
-            let _: syn::Token![.] = input.parse()?;
-            let key: Ident = input.parse()?;
+            let span = input.span();
+            Ok(IntoVieArg::FieldAccess(input.parse()?, span))
+        } else if at {
+            Ok(IntoVieArg::InputValue)
+        } else if let Some(key) = parse_context_ref(input)? {
             Ok(IntoVieArg::ContextRef(key))
         } else {
             Ok(IntoVieArg::Expr(input.parse()?))
@@ -53,71 +126,9 @@ impl syn::parse::Parse for IntoVieArg {
     }
 }
 
-fn parse_key_with_span(input: syn::parse::ParseStream) -> Result<(FromDefaultKey, Span)> {
-    if input.peek(LitInt) {
-        let lit: LitInt = input.parse()?;
-        let span = lit.span();
-        Ok((FromDefaultKey::Index(lit.base10_parse()?), span))
-    } else {
-        let name: Ident = input.parse()?;
-        let span = name.span();
-        Ok((FromDefaultKey::Named(name), span))
-    }
-}
-
-enum IntoVieFields {
-    Unit,
-    Tuple(Vec<IntoVieArg>),
-    Named(Vec<(Ident, IntoVieArg)>),
-}
-
-struct IntoVIENamedField {
-    name: Ident,
-    value: IntoVieArg,
-}
-
-impl syn::parse::Parse for IntoVIENamedField {
-    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        let name: Ident = input.parse()?;
-        let _: syn::Token![:] = input.parse()?;
-        let value: IntoVieArg = input.parse()?;
-        Ok(IntoVIENamedField { name, value })
-    }
-}
-
-struct IntoVie {
-    variant: Ident,
-    fields: IntoVieFields,
-}
-
-impl syn::parse::Parse for IntoVie {
-    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        let variant: Ident = input.parse()?;
-        let fields = if input.peek(syn::token::Paren) {
-            let inner;
-            syn::parenthesized!(inner in input);
-            let args = Punctuated::<IntoVieArg, syn::Token![,]>::parse_terminated(&inner)?
-                .into_iter()
-                .collect();
-            IntoVieFields::Tuple(args)
-        } else if input.peek(syn::token::Brace) {
-            let inner;
-            syn::braced!(inner in input);
-            let named = Punctuated::<IntoVIENamedField, syn::Token![,]>::parse_terminated(&inner)?
-                .into_iter()
-                .map(|f| (f.name, f.value))
-                .collect();
-            IntoVieFields::Named(named)
-        } else {
-            IntoVieFields::Unit
-        };
-        Ok(IntoVie { variant, fields })
-    }
-}
-
 fn emit_into_vie_arg(arg: &IntoVieArg, is_struct: bool) -> Result<TokenStream2> {
     match arg {
-        IntoVieArg::InputValue => Ok(quote! { value }),
+        IntoVieArg::InputValue => Ok(quote! { ::core::convert::Into::into(value) }),
         IntoVieArg::FieldAccess(key, span) => {
             if !is_struct {
                 return Err(Error::new(
@@ -126,60 +137,28 @@ fn emit_into_vie_arg(arg: &IntoVieArg, is_struct: bool) -> Result<TokenStream2> 
                      use `@` to pass the whole enum value",
                 ));
             }
-            Ok(match key {
-                FromDefaultKey::Named(name) => quote! { value.#name },
-                FromDefaultKey::Index(i) => {
-                    let idx = Index::from(*i);
-                    quote! { value.#idx }
-                }
-            })
+            Ok(quote! { ::core::convert::Into::into(value.#key) })
         }
         IntoVieArg::Expr(expr) => Ok(quote! { #expr }),
         IntoVieArg::ContextRef(key) => Ok(context_ref_tokens(key)),
     }
 }
 
-fn subsets_from_into_vie(
-    input: &DeriveInput,
-    target: &syn::Path,
-    vie: &IntoVie,
-) -> Result<TokenStream2> {
+/// `impl From<Self> for target`, converting `value` with `body`.
+fn from_self_impl(input: &DeriveInput, target: &syn::Path, body: TokenStream2) -> TokenStream2 {
     let name = &input.ident;
     let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
-    let is_struct = matches!(input.data, Data::Struct(_));
-    let vname = &vie.variant;
-
-    let construct = match &vie.fields {
-        IntoVieFields::Unit => quote! { #target::#vname },
-        IntoVieFields::Tuple(args) => {
-            let emitted: Result<Vec<_>> = args
-                .iter()
-                .map(|a| emit_into_vie_arg(a, is_struct))
-                .collect();
-            let emitted = emitted?;
-            quote! { #target::#vname(#(#emitted),*) }
-        }
-        IntoVieFields::Named(fields) => {
-            let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
-            let emitted: Result<Vec<_>> = fields
-                .iter()
-                .map(|(_, v)| emit_into_vie_arg(v, is_struct))
-                .collect();
-            let emitted = emitted?;
-            quote! { #target::#vname { #(#names: #emitted),* } }
-        }
-    };
-
     let from_ty = quote! { #name #ty_generics };
     let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
-    let body = with_debug_conversion(construct);
-    Ok(quote! {
+    let body = with_debug_conversion(body);
+    quote! {
         impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
-            fn from(value: #from_ty) -> Self {
-                #body
-            }
+            // Variant fields are bound whether or not `#[subset_into]` uses them.
+            #[allow(unused_variables)]
+            #[track_caller]
+            fn from(value: #from_ty) -> Self { #body }
         }
-    })
+    }
 }
 
 // ── SubsetsEntry ──────────────────────────────────────────────────────────────
@@ -187,7 +166,7 @@ fn subsets_from_into_vie(
 /// One entry in `#[subsets(TypeA into VIE, TypeB, ...)]`.
 pub(crate) struct SubsetsEntry {
     pub(crate) target: syn::Path,
-    into_vie: Option<IntoVie>,
+    into_vie: Option<Vie<IntoVieArg>>,
 }
 
 impl syn::parse::Parse for SubsetsEntry {
@@ -195,7 +174,7 @@ impl syn::parse::Parse for SubsetsEntry {
         let target: syn::Path = input.parse()?;
         let into_vie = if input.peek(kw::into) {
             let _: kw::into = input.parse()?;
-            Some(input.parse::<IntoVie>()?)
+            Some(input.parse()?)
         } else {
             None
         };
@@ -209,38 +188,23 @@ impl syn::parse::Parse for SubsetsEntry {
 /// `.N` or `.field` is a field reference (replaced by the bound var with `.into()`);
 /// anything else is a verbatim expression.
 pub(crate) enum SubsetIntoArg {
-    FieldRef(FromDefaultKey),
+    FieldRef(FromDefaultKey, Span),
     Expr(Expr),
     ContextRef(Ident),
 }
 
-impl syn::parse::Parse for SubsetIntoArg {
+impl Parse for SubsetIntoArg {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         if input.peek(syn::Token![.]) {
             let _: syn::Token![.] = input.parse()?;
-            let key = if input.peek(LitInt) {
-                let lit: LitInt = input.parse()?;
-                FromDefaultKey::Index(lit.base10_parse()?)
-            } else {
-                FromDefaultKey::Named(input.parse()?)
-            };
-            Ok(SubsetIntoArg::FieldRef(key))
-        } else if input.peek(syn::Token![*]) && input.peek2(syn::Token![.]) {
-            let _: syn::Token![*] = input.parse()?;
-            let _: syn::Token![.] = input.parse()?;
-            let key: Ident = input.parse()?;
+            let span = input.span();
+            Ok(SubsetIntoArg::FieldRef(input.parse()?, span))
+        } else if let Some(key) = parse_context_ref(input)? {
             Ok(SubsetIntoArg::ContextRef(key))
         } else {
             Ok(SubsetIntoArg::Expr(input.parse()?))
         }
     }
-}
-
-/// The fields part of a `#[subset_into(Variant...)]` argument.
-pub(crate) enum SubsetIntoFields {
-    Unit,
-    Tuple(Vec<SubsetIntoArg>),
-    Named(Vec<(Ident, SubsetIntoArg)>),
 }
 
 /// One arm in a `#[subset_into(Pat => expr, ...)]` pattern-match form.
@@ -249,7 +213,7 @@ pub(crate) struct PatternArm {
     pub(crate) expr: Expr,
 }
 
-impl syn::parse::Parse for PatternArm {
+impl Parse for PatternArm {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         let pat = Pat::parse_multi_with_leading_vert(input)?;
         let _: syn::Token![=>] = input.parse()?;
@@ -263,29 +227,12 @@ impl syn::parse::Parse for PatternArm {
 pub(crate) enum SubsetIntoTarget {
     /// `#[subset_into(Variant)]`, `#[subset_into(Variant(...))]`, or
     /// `#[subset_into(Variant { ... })]`
-    Vie {
-        variant: Ident,
-        fields: SubsetIntoFields,
-    },
+    Vie(Vie<SubsetIntoArg>),
     /// `#[subset_into(Pat => expr, Pat => expr, ...)]`
     PatternMatch(Vec<PatternArm>),
 }
 
-struct NamedField {
-    name: Ident,
-    value: SubsetIntoArg,
-}
-
-impl syn::parse::Parse for NamedField {
-    fn parse(input: syn::parse::ParseStream) -> Result<Self> {
-        let name: Ident = input.parse()?;
-        let _: syn::Token![:] = input.parse()?;
-        let value: SubsetIntoArg = input.parse()?;
-        Ok(NamedField { name, value })
-    }
-}
-
-impl syn::parse::Parse for SubsetIntoTarget {
+impl Parse for SubsetIntoTarget {
     fn parse(input: syn::parse::ParseStream) -> Result<Self> {
         // Detect pattern-match mode: a leading Pat (possibly OR'd with `|`) followed by `=>`.
         // `=>` never appears in the old VIE syntax, so this is unambiguous.
@@ -297,36 +244,17 @@ impl syn::parse::Parse for SubsetIntoTarget {
             return Ok(SubsetIntoTarget::PatternMatch(arms.into_iter().collect()));
         }
 
-        let variant: Ident = input.parse()?;
-        let fields = if input.peek(syn::token::Paren) {
-            let inner;
-            syn::parenthesized!(inner in input);
-            let args = Punctuated::<SubsetIntoArg, syn::Token![,]>::parse_terminated(&inner)?
-                .into_iter()
-                .collect();
-            SubsetIntoFields::Tuple(args)
-        } else if input.peek(syn::token::Brace) {
-            let inner;
-            syn::braced!(inner in input);
-            let named = Punctuated::<NamedField, syn::Token![,]>::parse_terminated(&inner)?
-                .into_iter()
-                .map(|f| (f.name, f.value))
-                .collect();
-            SubsetIntoFields::Named(named)
-        } else {
-            SubsetIntoFields::Unit
-        };
-        Ok(SubsetIntoTarget::Vie { variant, fields })
+        Ok(SubsetIntoTarget::Vie(input.parse()?))
     }
 }
 
 fn emit_arg(arg: &SubsetIntoArg) -> TokenStream2 {
     match arg {
-        SubsetIntoArg::FieldRef(FromDefaultKey::Index(i)) => {
+        SubsetIntoArg::FieldRef(FromDefaultKey::Index(i), _) => {
             let var = unnamed_field_var(*i);
             quote! { #var.into() }
         }
-        SubsetIntoArg::FieldRef(FromDefaultKey::Named(name)) => quote! { #name.into() },
+        SubsetIntoArg::FieldRef(FromDefaultKey::Named(name), _) => quote! { #name.into() },
         SubsetIntoArg::Expr(expr) => quote! { #expr },
         SubsetIntoArg::ContextRef(key) => context_ref_tokens(key),
     }
@@ -345,22 +273,26 @@ fn parse_subset_into_attr(attr: &syn::Attribute) -> Result<Option<SubsetIntoTarg
     }
 }
 
-/// Returns the first `#[subset_into]` on `attrs`, or `None` if absent.
+/// The `#[subset_into]` on `attrs`, if there is one; there may be only one.
 fn get_subset_into(attrs: &[syn::Attribute]) -> Result<Option<SubsetIntoTarget>> {
-    for attr in attrs {
-        if !attr.path().is_ident("subset_into") {
-            continue;
-        }
-        return parse_subset_into_attr(attr);
+    let mut found = attrs.iter().filter(|a| a.path().is_ident("subset_into"));
+    let Some(attr) = found.next() else {
+        return Ok(None);
+    };
+    if let Some(second) = found.next() {
+        return Err(Error::new_spanned(
+            second,
+            "only one `#[subset_into]` attribute is allowed",
+        ));
     }
-    Ok(None)
+    parse_subset_into_attr(attr)
 }
 
 /// Generates match arms for one source variant using an explicit `#[subset_into]` target.
 ///
 /// Returns a vec of arms: one for `Vie`, one per `PatternArm` for `PatternMatch`.
 /// Source fields are bound by name / positional var so exprs in `si.fields` can reference them.
-/// `SubsetIntoFields::Unit` means "forward source fields unchanged" (rename only).
+/// A bare variant name forwards the source fields with `.into()` (rename, or the default).
 fn subset_into_arm(
     name: &Ident,
     target: &syn::Path,
@@ -391,67 +323,81 @@ fn subset_into_arm(
                     ));
                 }
                 let target_vname = &func_path.path.segments[0].ident;
-                let pat = &arm.pat;
-                let args = &call.args;
-                Ok(quote! { #name::#vname(#pat) => #target::#target_vname(#args) })
+                // One field takes the pattern as is; more take a tuple pattern, one per field.
+                let pats = match (v_fields, &arm.pat) {
+                    (Fields::Unnamed(f), pat) if f.unnamed.len() == 1 => quote! { #pat },
+                    (Fields::Unnamed(f), Pat::Tuple(t)) if t.elems.len() == f.unnamed.len() => {
+                        let elems = &t.elems;
+                        quote! { #elems }
+                    }
+                    (Fields::Unnamed(f), pat) => {
+                        return Err(Error::new_spanned(
+                            pat,
+                            format!(
+                                "expected a tuple pattern with {} elements, one per field",
+                                f.unnamed.len()
+                            ),
+                        ));
+                    }
+                    (_, pat) => {
+                        return Err(Error::new_spanned(
+                            pat,
+                            "`#[subset_into(Pat => ...)]` is only valid on tuple variants",
+                        ));
+                    }
+                };
+                let args = call
+                    .args
+                    .iter()
+                    .map(|a| quote! { ::core::convert::Into::into(#a) });
+                Ok(quote! { #name::#vname(#pats) => #target::#target_vname(#(#args),*) })
             })
             .collect(),
-        SubsetIntoTarget::Vie {
-            variant: target_vname,
-            fields,
-        } => {
-            let bind_pat = match v_fields {
-                Fields::Named(named) => {
-                    let fnames: Vec<_> = named
-                        .named
-                        .iter()
-                        .map(|f| f.ident.as_ref().unwrap())
-                        .collect();
-                    quote! { { #(#fnames),* } }
+        SubsetIntoTarget::Vie(vie) => {
+            for arg in vie.args() {
+                if let SubsetIntoArg::FieldRef(key, span) = arg
+                    && !key.is_in(v_fields)
+                {
+                    return Err(Error::new(
+                        *span,
+                        format!("variant `{vname}` has no field `{}`", quote! { #key }),
+                    ));
                 }
-                Fields::Unnamed(unnamed) => {
-                    let vars: Vec<_> = (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
-                    quote! { (#(#vars),*) }
+            }
+
+            // A bare variant name forwards the source fields.
+            let construct = match (&vie.fields, v_fields) {
+                (VieFields::Unit, Fields::Named(named)) => {
+                    let target_vname = &vie.variant;
+                    let fnames = named.named.iter().map(|f| &f.ident);
+                    let fnames2 = fnames.clone();
+                    quote! { #target::#target_vname { #(#fnames: #fnames2.into()),* } }
                 }
-                Fields::Unit => quote! {},
+                (VieFields::Unit, Fields::Unnamed(unnamed)) => {
+                    let target_vname = &vie.variant;
+                    let vars = (0..unnamed.unnamed.len()).map(unnamed_field_var);
+                    quote! { #target::#target_vname(#(#vars.into()),*) }
+                }
+                _ => vie.construct(target, |a| Ok(emit_arg(a)))?,
             };
 
-            let construct = match fields {
-                SubsetIntoFields::Unit => match v_fields {
-                    Fields::Named(named) => {
-                        let fnames: Vec<_> = named
-                            .named
-                            .iter()
-                            .map(|f| f.ident.as_ref().unwrap())
-                            .collect();
-                        quote! { #target::#target_vname { #(#fnames: #fnames.into()),* } }
-                    }
-                    Fields::Unnamed(unnamed) => {
-                        let vars: Vec<_> =
-                            (0..unnamed.unnamed.len()).map(unnamed_field_var).collect();
-                        quote! { #target::#target_vname(#(#vars.into()),*) }
-                    }
-                    Fields::Unit => quote! { #target::#target_vname },
-                },
-                SubsetIntoFields::Tuple(args) => {
-                    let emitted: Vec<_> = args.iter().map(emit_arg).collect();
-                    quote! { #target::#target_vname(#(#emitted),*) }
-                }
-                SubsetIntoFields::Named(fields) => {
-                    let names: Vec<_> = fields.iter().map(|(n, _)| n).collect();
-                    let emitted: Vec<_> = fields.iter().map(|(_, v)| emit_arg(v)).collect();
-                    quote! { #target::#target_vname { #(#names: #emitted),* } }
-                }
-            };
-
-            Ok(vec![quote! { #name::#vname #bind_pat => #construct }])
+            let pat = binding_pattern(quote! { #name::#vname }, v_fields);
+            Ok(vec![quote! { #pat => #construct }])
         }
     }
 }
 
-/// Strips all `#[subset_into]` attrs from enum variant attrs, parsing and validating each one.
-/// Returns an error if any attr has invalid syntax.
+/// Removes (and checks) `#[subset_into]` attributes for the standalone `#[subsets]`, unless a
+/// later `#[subsets]` on the item still needs them.
 pub(crate) fn strip_subset_into(input: &mut DeriveInput) -> Result<()> {
+    if input.attrs.iter().any(|a| {
+        a.path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "subsets")
+    }) {
+        return Ok(());
+    }
     let Data::Enum(data) = &mut input.data else {
         return Ok(());
     };
@@ -478,127 +424,125 @@ pub(crate) fn strip_subset_into(input: &mut DeriveInput) -> Result<()> {
 
 // ── subsets attribute ─────────────────────────────────────────────────────────
 
-fn get_subsets_attr(attrs: &[syn::Attribute]) -> Result<Option<Vec<SubsetsEntry>>> {
-    let Some(attr) = attrs.iter().find(|a| a.path().is_ident("subsets")) else {
-        return Ok(None);
+/// The entries of every `#[subsets]` attribute.
+fn get_subsets_attrs(attrs: &[syn::Attribute]) -> Result<Vec<SubsetsEntry>> {
+    let mut entries = vec![];
+    for attr in attrs.iter().filter(|a| a.path().is_ident("subsets")) {
+        let Meta::List(list) = &attr.meta else {
+            return Err(Error::new_spanned(
+                attr,
+                "expected `#[subsets(TypeA, TypeB, ...)]`",
+            ));
+        };
+        entries.extend(
+            list.parse_args_with(Punctuated::<SubsetsEntry, syn::Token![,]>::parse_terminated)?,
+        );
+    }
+    Ok(entries)
+}
+
+fn subset_into_attrs(input: &DeriveInput) -> impl Iterator<Item = &syn::Attribute> {
+    let variants = match &input.data {
+        Data::Enum(data) => Some(&data.variants),
+        _ => None,
     };
-    match &attr.meta {
-        Meta::List(list) => {
-            let entries =
-                list.parse_args_with(Punctuated::<SubsetsEntry, syn::Token![,]>::parse_terminated)?;
-            Ok(Some(entries.into_iter().collect()))
-        }
-        _ => Err(Error::new_spanned(
-            attr,
-            "expected `#[subsets(TypeA, TypeB, ...)]`",
-        )),
+    variants
+        .into_iter()
+        .flatten()
+        .flat_map(|v| &v.attrs)
+        .filter(|a| a.path().is_ident("subset_into"))
+}
+
+/// Whether the `From` impl for `entry` moves fields out of the source value (conservatively: a
+/// field may be `Copy`).
+fn moves_fields(input: &DeriveInput, entry: &SubsetsEntry) -> bool {
+    match (&entry.into_vie, &input.data) {
+        (Some(vie), _) => vie
+            .args()
+            .iter()
+            .any(|a| matches!(a, IntoVieArg::FieldAccess(..))),
+        (None, Data::Enum(data)) => data.variants.iter().any(|v| !v.fields.is_empty()),
+        (None, Data::Struct(data)) => !data.fields.is_empty(),
+        (None, Data::Union(_)) => false,
     }
 }
 
 pub(crate) fn subsets_for(input: &DeriveInput, entries: &[SubsetsEntry]) -> Result<TokenStream2> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, _) = input.generics.split_for_impl();
+    let on_drop = on_drop_attr(input).is_some();
+    if matches!(input.data, Data::Union(_)) {
+        return Err(Error::new_spanned(
+            name,
+            "`#[subsets]` cannot be used on unions",
+        ));
+    }
 
     entries
         .iter()
         .map(|entry| {
             let target = &entry.target;
 
-            if let Some(vie) = &entry.into_vie {
-                return subsets_from_into_vie(input, target, vie);
+            if on_drop && moves_fields(input, entry) {
+                return Err(Error::new_spanned(
+                    target,
+                    "`#[subsets]` can't move fields out of a type with `#[trace(on-drop)]`, \
+                     because it implements `Drop`; use `into Variant(@)` to convert the whole value",
+                ));
             }
 
-            let from_ty = quote! { #name #ty_generics };
-            let wc = from_where_clause(&from_ty, input.generics.where_clause.as_ref());
-
-            match &input.data {
-                Data::Enum(data) => {
-                    let arms: Vec<TokenStream2> = data
+            let body = match (&entry.into_vie, &input.data) {
+                (Some(vie), data) => {
+                    let is_struct = matches!(data, Data::Struct(_));
+                    vie.construct(target, |a| emit_into_vie_arg(a, is_struct))?
+                }
+                (None, Data::Enum(data)) => {
+                    let arms = data
                         .variants
                         .iter()
-                        .map(|v| -> Result<Vec<TokenStream2>> {
+                        .map(|v| {
                             let vname = &v.ident;
-                            match get_subset_into(&v.attrs)? {
-                                Some(si) => {
-                                    subset_into_arm(name, target, vname, &v.fields, &si)
-                                }
-                                None => Ok(vec![match &v.fields {
-                                    Fields::Named(named) => {
-                                        let field_names: Vec<_> = named
-                                            .named
-                                            .iter()
-                                            .map(|f| f.ident.as_ref().unwrap())
-                                            .collect();
-                                        quote! {
-                                            #name::#vname { #(#field_names),* } => #target::#vname { #(#field_names),* }
-                                        }
-                                    }
-                                    Fields::Unnamed(unnamed) => {
-                                        let vars: Vec<_> = (0..unnamed.unnamed.len())
-                                            .map(unnamed_field_var)
-                                            .collect();
-                                        quote! {
-                                            #name::#vname(#(#vars),*) => #target::#vname(#(#vars),*)
-                                        }
-                                    }
-                                    Fields::Unit => quote! {
-                                        #name::#vname => #target::#vname
-                                    },
-                                }]),
-                            }
+                            // No attribute is a rename to the same variant.
+                            let si = get_subset_into(&v.attrs)?.unwrap_or_else(|| {
+                                SubsetIntoTarget::Vie(Vie {
+                                    variant: vname.clone(),
+                                    fields: VieFields::Unit,
+                                })
+                            });
+                            subset_into_arm(name, target, vname, &v.fields, &si)
                         })
                         .collect::<Result<Vec<_>>>()?
                         .into_iter()
-                        .flatten()
-                        .collect();
-
-                    let match_body = quote! { match value { #(#arms,)* } };
-                    let body = with_debug_conversion(match_body);
-                    Ok(quote! {
-                        impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
-                            fn from(value: #from_ty) -> Self { #body }
-                        }
-                    })
+                        .flatten();
+                    quote! { match value { #(#arms,)* } }
                 }
-                Data::Struct(data) => {
-                    let field_exprs: Vec<TokenStream2> = match &data.fields {
-                        Fields::Named(named) => named
-                            .named
-                            .iter()
-                            .map(|f| {
-                                let fname = f.ident.as_ref().unwrap();
-                                quote! { value.#fname }
-                            })
-                            .collect(),
-                        Fields::Unnamed(unnamed) => (0..unnamed.unnamed.len())
-                            .map(|i| {
-                                let idx = syn::Index::from(i);
-                                quote! { value.#idx }
-                            })
-                            .collect(),
-                        Fields::Unit => vec![],
-                    };
-                    let construct = if field_exprs.is_empty() {
+                (None, Data::Struct(data)) => {
+                    let fields = data.fields.iter().enumerate().map(|(i, f)| {
+                        let member = f.ident.clone().map_or(Member::Unnamed(i.into()), Member::Named);
+                        quote! { value.#member.into() }
+                    });
+                    if data.fields.is_empty() {
                         quote! { Self::#name }
                     } else {
-                        quote! { Self::#name(#(#field_exprs),*) }
-                    };
-                    let body = with_debug_conversion(construct);
-                    Ok(quote! {
-                        impl #impl_generics ::core::convert::From<#from_ty> for #target #wc {
-                            fn from(value: #from_ty) -> Self { #body }
-                        }
-                    })
+                        quote! { Self::#name(#(#fields),*) }
+                    }
                 }
-                Data::Union(_) => unreachable!("subsets cannot be derived for unions"),
-            }
+                (None, Data::Union(_)) => unreachable!(),
+            };
+            Ok(from_self_impl(input, target, body))
         })
         .collect()
 }
 
 pub(super) fn subsets_impls(input: &DeriveInput) -> Result<TokenStream2> {
-    let Some(entries) = get_subsets_attr(&input.attrs)? else {
+    let entries = get_subsets_attrs(&input.attrs)?;
+    if entries.is_empty() {
+        if let Some(attr) = subset_into_attrs(input).next() {
+            return Err(Error::new_spanned(
+                attr,
+                "`#[subset_into]` is only used with `#[subsets]`",
+            ));
+        }
         return Ok(quote! {});
-    };
+    }
     subsets_for(input, &entries)
 }

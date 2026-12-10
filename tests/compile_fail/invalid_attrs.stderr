@@ -1,0 +1,107 @@
+error: no field `missing`
+ --> tests/compile_fail/invalid_attrs.rs:4:1
+  |
+4 | #[from(.missing = 0)]
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error: no field `1`
+  --> tests/compile_fail/invalid_attrs.rs:10:1
+   |
+10 | #[ctor(.1 = 0)]
+   | ^^^^^^^^^^^^^^^
+
+error: variant name is only allowed in enum-level #[ctor]
+  --> tests/compile_fail/invalid_attrs.rs:14:1
+   |
+14 | #[ctor(Variant)]
+   | ^^^^^^^^^^^^^^^^
+
+error: only one `#[from]` attribute is allowed, other than `#[from(fn(...))]`
+  --> tests/compile_fail/invalid_attrs.rs:20:5
+   |
+20 |     #[from(.code = 0)]
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: more than one default for field `code`
+  --> tests/compile_fail/invalid_attrs.rs:25:1
+   |
+25 | #[ctor(.code = 0, .code = 1)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: on an enum, `#[from]` goes on variants; only `#[from(fn(...))]` goes on the enum
+  --> tests/compile_fail/invalid_attrs.rs:32:1
+   |
+32 | #[from]
+   | ^^^^^^^
+
+error: `#[subset_into]` is only used with `#[subsets]`
+  --> tests/compile_fail/invalid_attrs.rs:39:5
+   |
+39 |     #[subset_into(Other)]
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+error: expected a tuple pattern with 2 elements, one per field
+  --> tests/compile_fail/invalid_attrs.rs:46:19
+   |
+46 |     #[subset_into(Some(x) => A(x))]
+   |                   ^^^^^^^
+
+error: `#[subset_into(Pat => ...)]` is only valid on tuple variants
+  --> tests/compile_fail/invalid_attrs.rs:53:19
+   |
+53 |     #[subset_into(x => B(x))]
+   |                   ^
+
+error: only one `#[display]` attribute is allowed
+  --> tests/compile_fail/invalid_attrs.rs:59:1
+   |
+59 | #[display("b")]
+   | ^^^^^^^^^^^^^^^
+
+error: expected `#[trace(...)]`
+  --> tests/compile_fail/invalid_attrs.rs:63:1
+   |
+63 | #[trace]
+   | ^^^^^^^^
+
+error: `on-drop` is only valid with `derive(Error)`
+  --> tests/compile_fail/invalid_attrs.rs:68:1
+   |
+68 | #[trace(on-drop)]
+   | ^^^^^^^^^^^^^^^^^
+
+error: `#[subsets]` cannot be used on unions
+  --> tests/compile_fail/invalid_attrs.rs:72:11
+   |
+72 | pub union SubsetsOnUnion {
+   |           ^^^^^^^^^^^^^^
+
+error: only one `#[subset_into]` attribute is allowed
+  --> tests/compile_fail/invalid_attrs.rs:80:5
+   |
+80 |     #[subset_into(B)]
+   |     ^^^^^^^^^^^^^^^^^
+
+error: variant `Named` has no field `0`
+  --> tests/compile_fail/invalid_attrs.rs:87:22
+   |
+87 |     #[subset_into(A(.0))]
+   |                      ^
+
+error: expected `,`
+  --> tests/compile_fail/invalid_attrs.rs:92:13
+   |
+92 | #[trace(yes on-drop)]
+   |             ^^
+
+error: `#[errare::test]` takes no arguments
+  --> tests/compile_fail/invalid_attrs.rs:95:16
+   |
+95 | #[errare::test(foo)]
+   |                ^^^
+
+error: `#[errare::main]` takes no arguments
+  --> tests/compile_fail/invalid_attrs.rs:98:16
+   |
+98 | #[errare::main(foo)]
+   |                ^^^

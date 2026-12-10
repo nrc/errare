@@ -1,25 +1,17 @@
 #![cfg(feature = "tracing")]
 #![allow(dead_code)]
 
-use std::sync::Once;
-
 use errare::{Config, Context, Errare, Error, From, TracingLevel, TracingMode};
 use tracing_test::traced_test;
 
-static INIT: Once = Once::new();
-
 fn setup() {
-    INIT.call_once(|| {
-        let e = Errare::init(Config {
-            context: Context::ThreadLocal,
-            tracing_mode: TracingMode::Force,
-            tracing_level: TracingLevel::Minimal,
-            debug_mode: false,
-            #[cfg(debug_assertions)]
-            metadata_level: TracingLevel::Verbose,
-        })
-        .unwrap();
-        let _ = Errare::set_global(e);
+    let _ = Errare::init(Config {
+        context: Context::ThreadLocal,
+        tracing_mode: TracingMode::Force,
+        tracing_level: TracingLevel::Minimal,
+        debug_mode: false,
+        #[cfg(debug_assertions)]
+        metadata_level: TracingLevel::Verbose,
     });
 }
 
@@ -72,11 +64,10 @@ fn never_suppresses_ctor_even_in_force_mode() {
 
 #[traced_test]
 #[test]
-fn force_mode_from_impl_emits_two_events() {
+fn force_mode_from_impl_emits_event() {
     setup();
     let _ = PlainError::from("hello".to_string());
     assert!(logs_contain("errare: error conversion"));
-    assert!(logs_contain("errare: error conversion done"));
 }
 
 #[traced_test]
@@ -93,7 +84,6 @@ fn no_from_suppresses_from_events() {
     setup();
     let _ = NoFromError::from("x".to_string());
     assert!(!logs_contain("errare: error conversion"));
-    assert!(!logs_contain("errare: error conversion done"));
 }
 
 #[traced_test]
@@ -141,11 +131,6 @@ struct DerivedFromType(String);
 
 #[derive(Debug, From)]
 #[from]
-#[trace(on-drop)]
-struct OnDropFromType(String);
-
-#[derive(Debug, From)]
-#[from]
 #[trace(no-from)]
 struct NoFromDerived(String);
 
@@ -155,7 +140,6 @@ fn derive_from_emits_from_events() {
     setup();
     let _ = DerivedFromType::from("hello".to_string());
     assert!(logs_contain("errare: error conversion"));
-    assert!(logs_contain("errare: error conversion done"));
 }
 
 #[traced_test]
@@ -164,14 +148,6 @@ fn derive_from_no_from_suppresses_events() {
     setup();
     let _ = NoFromDerived::from("x".to_string());
     assert!(!logs_contain("errare: error conversion"));
-}
-
-#[traced_test]
-#[test]
-fn on_drop_from_still_traces_from() {
-    setup();
-    let _ = OnDropFromType::from("x".to_string());
-    assert!(logs_contain("errare: error conversion"));
 }
 
 #[traced_test]

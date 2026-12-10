@@ -414,6 +414,22 @@ fn from_all_field_refs_reads_input() {
 
 // --- fn-call form: #[from(fn_path(args...))] ---
 
+extern crate self as from_test;
+
+fn build_fn_global(n: u8) -> FnCallGlobalPath {
+    FnCallGlobalPath(n)
+}
+
+#[derive(Debug, Error)]
+#[from(::from_test::build_fn_global(@u8))]
+pub struct FnCallGlobalPath(pub u8);
+
+#[test]
+fn from_fn_call_global_path() {
+    let err: FnCallGlobalPath = 7u8.into();
+    assert_eq!(err.0, 7);
+}
+
 fn build_fn_single(s: String) -> FnCallSingle {
     FnCallSingle { msg: s, code: 0 }
 }
@@ -538,4 +554,58 @@ fn from_fn_call_coexist_u32() {
     let err: FnCallCoexist = 7u32.into();
     assert_eq!(err.msg, "");
     assert_eq!(err.code, 7);
+}
+
+// Non-`Send` source type.
+#[derive(Debug, Error)]
+pub enum BoxedSource {
+    #[from]
+    Other(Box<dyn std::error::Error>),
+}
+
+#[test]
+fn from_non_send_source() {
+    let err: BoxedSource = Box::<dyn std::error::Error>::from("boom").into();
+    assert!(matches!(err, BoxedSource::Other(e) if e.to_string() == "boom"));
+}
+
+// A trailing comma in the where clause, as rustfmt writes it.
+#[derive(Debug, Error)]
+#[from]
+pub struct WhereTrailingComma<T>
+where
+    T: core::fmt::Debug,
+{
+    pub inner: T,
+}
+
+#[test]
+fn from_where_trailing_comma() {
+    let err: WhereTrailingComma<u32> = 5u32.into();
+    assert_eq!(err.inner, 5);
+}
+
+// `@Type` may be any type, not only a path.
+#[derive(Debug, Error)]
+#[from(@(String, u32))]
+pub struct FromTupleType(pub String, pub u32);
+
+#[derive(Debug, Error)]
+#[from(static_msg(@&'static str))]
+pub struct FromStaticStr {
+    pub msg: String,
+}
+
+fn static_msg(msg: &str) -> FromStaticStr {
+    FromStaticStr {
+        msg: msg.to_string(),
+    }
+}
+
+#[test]
+fn from_non_path_types() {
+    let err = FromTupleType::from(("a".to_string(), 1));
+    assert_eq!((err.0.as_str(), err.1), ("a", 1));
+    let err: FromStaticStr = "boom".into();
+    assert_eq!(err.msg, "boom");
 }

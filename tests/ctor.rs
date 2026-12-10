@@ -1,5 +1,26 @@
 use errare::Error;
 
+/// Generated constructors are documented.
+#[deny(missing_docs)]
+pub mod documented {
+    /// A struct.
+    #[derive(Debug, errare::Error)]
+    #[ctor(.code = 0u32)]
+    pub struct Struct {
+        /// A code.
+        pub code: u32,
+    }
+
+    /// An enum.
+    #[derive(Debug, errare::Error)]
+    #[ctor(Coded, .0 = 0u32)]
+    pub enum Enum {
+        /// A variant.
+        #[ctor(.0 = 0u32)]
+        Coded(u32),
+    }
+}
+
 // --- Struct: #[ctor] generates new + with_defaults ---
 
 #[derive(Debug, Error)]
@@ -76,12 +97,6 @@ fn variant_with_defaults_unnamed() {
 #[test]
 fn non_ctor_variant_unaffected() {
     let e = AppError::plain(7u32);
-    assert!(matches!(e, AppError::Plain(7)));
-}
-
-#[test]
-fn non_ctor_variant_with_defaults_same_as_plain() {
-    let e = AppError::plain_with_defaults(7u32);
     assert!(matches!(e, AppError::Plain(7)));
 }
 

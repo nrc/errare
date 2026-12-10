@@ -189,3 +189,30 @@ fn standalone_pattern_match_none() {
     let t: StandalonePatMatchTarget = StandalonePatMatchSource::Wrapped(None).into();
     assert!(matches!(t, StandalonePatMatchTarget::Absent()));
 }
+
+// Every standalone `#[subsets]` sees the `#[subset_into]` attributes.
+#[subsets(RepeatedA)]
+#[subsets(RepeatedB)]
+#[derive(Debug)]
+pub enum Repeated {
+    #[subset_into(Renamed)]
+    X,
+}
+
+#[derive(Debug)]
+pub enum RepeatedA {
+    Renamed,
+    X,
+}
+
+#[derive(Debug)]
+pub enum RepeatedB {
+    Renamed,
+    X,
+}
+
+#[test]
+fn standalone_repeated_keeps_subset_into() {
+    assert!(matches!(RepeatedA::from(Repeated::X), RepeatedA::Renamed));
+    assert!(matches!(RepeatedB::from(Repeated::X), RepeatedB::Renamed));
+}

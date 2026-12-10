@@ -1,25 +1,17 @@
 #![cfg(feature = "tracing")]
 #![allow(dead_code)]
 
-use std::sync::Once;
-
 use errare::{Config, Context, Errare, Error, TracingLevel, TracingMode};
 use tracing_test::traced_test;
 
-static INIT: Once = Once::new();
-
 fn setup() {
-    INIT.call_once(|| {
-        let e = Errare::init(Config {
-            context: Context::ThreadLocal,
-            tracing_mode: TracingMode::Force,
-            tracing_level: TracingLevel::Backtrace,
-            debug_mode: false,
-            #[cfg(debug_assertions)]
-            metadata_level: TracingLevel::Minimal,
-        })
-        .unwrap();
-        let _ = Errare::set_global(e);
+    let _ = Errare::init(Config {
+        context: Context::ThreadLocal,
+        tracing_mode: TracingMode::Force,
+        tracing_level: TracingLevel::Backtrace,
+        debug_mode: false,
+        #[cfg(debug_assertions)]
+        metadata_level: TracingLevel::Minimal,
     });
 }
 

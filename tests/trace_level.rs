@@ -1,25 +1,17 @@
 #![cfg(feature = "tracing")]
 #![allow(dead_code)]
 
-use std::sync::Once;
-
 use errare::{Config, Context, ContextValue, Errare, Error, TracingLevel, TracingMode};
 use tracing_test::traced_test;
 
-static INIT: Once = Once::new();
-
 fn setup() -> &'static Errare {
-    INIT.call_once(|| {
-        let e = Errare::init(Config {
-            context: Context::ThreadLocal,
-            tracing_mode: TracingMode::Force,
-            tracing_level: TracingLevel::Context,
-            debug_mode: false,
-            #[cfg(debug_assertions)]
-            metadata_level: TracingLevel::Minimal,
-        })
-        .unwrap();
-        let _ = Errare::set_global(e);
+    let _ = Errare::init(Config {
+        context: Context::ThreadLocal,
+        tracing_mode: TracingMode::Force,
+        tracing_level: TracingLevel::Context,
+        debug_mode: false,
+        #[cfg(debug_assertions)]
+        metadata_level: TracingLevel::Minimal,
     });
     Errare::get_global().unwrap()
 }
@@ -38,8 +30,7 @@ fn context_field_appears_in_ctor_event() {
         || {
             let _ = LevelError::new("x");
         },
-    )
-    .unwrap();
+    );
     assert!(logs_contain("context"));
     assert!(logs_contain("my_key"));
 }
@@ -53,8 +44,7 @@ fn context_field_appears_in_from_event() {
         || {
             let _ = LevelError::from("hello".to_string());
         },
-    )
-    .unwrap();
+    );
     assert!(logs_contain("context"));
     assert!(logs_contain("from_key"));
 }

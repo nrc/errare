@@ -1,6 +1,10 @@
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Error, Fields, Ident, Meta, Result};
+use syn::{
+    Attribute, Data, DeriveInput, Error, Ident, Meta, Result, Token, punctuated::Punctuated,
+};
+
+use super::util::{self_prefix, wildcard_pattern};
 
 #[derive(Default, Clone, Debug)]
 pub struct TraceFlags {
@@ -16,37 +20,32 @@ pub enum TraceMode {
     Never,
 }
 
-#[derive(Clone)]
-pub struct ResolvedTrace {
-    pub mode: Option<TraceMode>,
-    pub on_drop: bool,
-    pub no_from: bool,
-}
-
-impl ResolvedTrace {
-    pub fn from_item(flags: &TraceFlags) -> Self {
-        ResolvedTrace {
-            mode: flags.mode,
-            on_drop: flags.on_drop,
-            no_from: flags.no_from,
-        }
-    }
-
-    pub fn resolve(item: &TraceFlags, variant: &TraceFlags) -> Self {
-        ResolvedTrace {
-            mode: variant.mode.or(item.mode),
-            on_drop: item.on_drop || variant.on_drop,
-            no_from: item.no_from || variant.no_from,
+impl TraceFlags {
+    /// Flags for a variant: its mode if set, else the item's; other flags from either.
+    pub fn resolve(&self, variant: &TraceFlags) -> Self {
+        TraceFlags {
+            mode: variant.mode.or(self.mode),
+            on_drop: self.on_drop || variant.on_drop,
+            no_from: self.no_from || variant.no_from,
         }
     }
 }
 
-// Returns (force_arm, off_arm, opt_in_arm, opt_out_arm) as compile-time booleans.
-fn trace_mode_arms(resolved: &ResolvedTrace) -> (bool, bool, bool, bool) {
-    let never = resolved.mode == Some(TraceMode::Never);
-    let yes = resolved.mode == Some(TraceMode::Yes);
-    let no = resolved.mode == Some(TraceMode::No);
-    (!never, false, yes, !no && !never)
+/// An `Option<&Errare>`: the global errare, if there is one and its tracing mode says these
+/// flags should be traced.
+fn traced_global(flags: &TraceFlags) -> TokenStream2 {
+    let never = flags.mode == Some(TraceMode::Never);
+    let force = !never;
+    let opt_in = flags.mode == Some(TraceMode::Yes);
+    let opt_out = !never && flags.mode != Some(TraceMode::No);
+    quote! {
+        ::errare::Errare::get_global().ok().filter(|__g| match __g.config.tracing_mode {
+            ::errare::TracingMode::Off => false,
+            ::errare::TracingMode::Force => #force,
+            ::errare::TracingMode::OptIn => #opt_in,
+            ::errare::TracingMode::OptOut => #opt_out,
+        })
+    }
 }
 
 pub fn parse_trace_attrs(attrs: &[Attribute]) -> Result<TraceFlags> {
@@ -56,7 +55,6 @@ pub fn parse_trace_attrs(attrs: &[Attribute]) -> Result<TraceFlags> {
             continue;
         }
         match &attr.meta {
-            Meta::Path(_) => {}
             Meta::List(list) => {
                 let names = list.parse_args_with(parse_trace_ident_list)?;
                 for (name, span) in names {
@@ -64,8 +62,8 @@ pub fn parse_trace_attrs(attrs: &[Attribute]) -> Result<TraceFlags> {
                         "yes" => set_mode(&mut flags, TraceMode::Yes, attr)?,
                         "no" => set_mode(&mut flags, TraceMode::No, attr)?,
                         "never" => set_mode(&mut flags, TraceMode::Never, attr)?,
-                        "on-drop" | "ondrop" => flags.on_drop = true,
-                        "no-from" | "nofrom" => flags.no_from = true,
+                        "on-drop" => flags.on_drop = true,
+                        "no-from" => flags.no_from = true,
                         other => {
                             return Err(Error::new(
                                 span,
@@ -77,11 +75,8 @@ pub fn parse_trace_attrs(attrs: &[Attribute]) -> Result<TraceFlags> {
                     }
                 }
             }
-            Meta::NameValue(_) => {
-                return Err(Error::new_spanned(
-                    attr,
-                    "expected `#[trace]` or `#[trace(...)]`",
-                ));
+            Meta::Path(_) | Meta::NameValue(_) => {
+                return Err(Error::new_spanned(attr, "expected `#[trace(...)]`"));
             }
         }
     }
@@ -89,11 +84,8 @@ pub fn parse_trace_attrs(attrs: &[Attribute]) -> Result<TraceFlags> {
 }
 
 fn parse_trace_ident_list(input: syn::parse::ParseStream) -> Result<Vec<(String, Span)>> {
-    use syn::Token;
-    let mut result = Vec::new();
-    while !input.is_empty() {
+    let flags = Punctuated::<_, Token![,]>::parse_terminated_with(input, |input| {
         let first: Ident = input.parse()?;
-        let span = first.span();
         let name = if input.peek(Token![-]) {
             let _: Token![-] = input.parse()?;
             let second: Ident = input.parse()?;
@@ -101,12 +93,9 @@ fn parse_trace_ident_list(input: syn::parse::ParseStream) -> Result<Vec<(String,
         } else {
             first.to_string()
         };
-        result.push((name, span));
-        if input.peek(Token![,]) {
-            let _: Token![,] = input.parse()?;
-        }
-    }
-    Ok(result)
+        Ok((name, first.span()))
+    })?;
+    Ok(flags.into_iter().collect())
 }
 
 fn set_mode(flags: &mut TraceFlags, mode: TraceMode, attr: &Attribute) -> Result<()> {
@@ -127,10 +116,10 @@ fn set_mode(flags: &mut TraceFlags, mode: TraceMode, attr: &Attribute) -> Result
 /// knows nor declares errare's, and so is warned about as unexpected and never true.
 const TRACING: bool = cfg!(feature = "tracing");
 
-/// Generates a 4-branch match that emits a `tracing::error!` event, conditionally
-/// including `backtrace` and `context` fields based on the runtime `tracing_level`.
+/// Emits a `tracing::error!` event, with `backtrace` and `context` fields if the runtime
+/// `tracing_level` asks for them (a `None` field is not recorded).
 ///
-/// **Precondition:** `__g: &'static ::errare::Errare` must be bound in the surrounding scope.
+/// **Precondition:** `__g: &::errare::Errare` must be bound in the surrounding scope.
 fn trace_event_tokens(fixed_fields: TokenStream2, message: &str) -> TokenStream2 {
     quote! {
         {
@@ -149,20 +138,12 @@ fn trace_event_tokens(fixed_fields: TokenStream2, message: &str) -> TokenStream2
             } else {
                 None
             };
-            match (__errare_bt.as_ref(), __errare_ctx.as_ref()) {
-                (Some(__bt), Some(__ctx)) => ::tracing::error!(
-                    #fixed_fields backtrace = %__bt, context = ?__ctx, #message
-                ),
-                (Some(__bt), None) => ::tracing::error!(
-                    #fixed_fields backtrace = %__bt, #message
-                ),
-                (None, Some(__ctx)) => ::tracing::error!(
-                    #fixed_fields context = ?__ctx, #message
-                ),
-                (None, None) => ::tracing::error!(
-                    #fixed_fields #message
-                ),
-            }
+            ::errare::__private::tracing::error!(
+                #fixed_fields
+                backtrace = __errare_bt.as_ref().map(::errare::__private::tracing::field::display),
+                context = __errare_ctx.as_ref().map(::errare::__private::tracing::field::debug),
+                #message
+            )
         }
     }
 }
@@ -172,91 +153,65 @@ fn trace_event_tokens(fixed_fields: TokenStream2, message: &str) -> TokenStream2
 pub fn with_trace_ctor(
     body: TokenStream2,
     type_ref: &TokenStream2,
-    resolved: &ResolvedTrace,
+    flags: &TraceFlags,
 ) -> TokenStream2 {
     if !TRACING {
         return body;
     }
-    let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
+    let global = traced_global(flags);
     let fixed = quote! { error_type = ::core::any::type_name::<#type_ref>(), };
     let emit = trace_event_tokens(fixed, "errare: creating error");
     quote! {
         let __errare_result = { #body };
-        {
-            if let Ok(__g) = ::errare::Errare::get_global() {
-                let __errare_should_trace = match __g.config.tracing_mode {
-                    ::errare::TracingMode::Off    => false,
-                    ::errare::TracingMode::Force  => #force_b,
-                    ::errare::TracingMode::OptIn  => #opt_in_b,
-                    ::errare::TracingMode::OptOut => #opt_out_b,
-                };
-                if __errare_should_trace {
-                    #emit
-                }
-            }
+        if let Some(__g) = #global {
+            #emit
         }
         __errare_result
     }
 }
 
-/// Wraps a From impl body with tracing events bracketing error construction.
-///
-/// - Event 1 fires before the body (input `value` is still accessible).
-/// - Event 2 fires after the body.
-/// - When `is_single` is true, event 1 includes the input value formatted with Debug.
-/// - When `resolved.no_from` is true, or errare is built without `tracing`, returns `body`
-///   unchanged.
+/// Emits a tracing event before a From impl body, while the input `value` is still accessible;
+/// when `is_single` is true, the event includes the input formatted with Debug. When
+/// `flags.no_from` is true, or errare is built without `tracing`, returns `body` unchanged.
 pub fn with_trace_from(
     body: TokenStream2,
     from_ty: &TokenStream2,
     to_ref: &TokenStream2,
     is_single: bool,
-    resolved: &ResolvedTrace,
+    flags: &TraceFlags,
 ) -> TokenStream2 {
-    if !TRACING || resolved.no_from {
+    if !TRACING || flags.no_from {
         return body;
     }
-    let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
-    let fixed1 = if is_single {
-        quote! {
-            input = ?value,
-            from_type = ::core::any::type_name::<#from_ty>(),
-            to_type = ::core::any::type_name::<#to_ref>(),
-        }
-    } else {
-        quote! {
-            from_type = ::core::any::type_name::<#from_ty>(),
-            to_type = ::core::any::type_name::<#to_ref>(),
-        }
-    };
-    let fixed2 = quote! {
+    let global = traced_global(flags);
+    let input = is_single.then(|| quote! { input = ?value, });
+    let fixed = quote! {
+        #input
         from_type = ::core::any::type_name::<#from_ty>(),
         to_type = ::core::any::type_name::<#to_ref>(),
     };
-    let event1_emit = trace_event_tokens(fixed1, "errare: error conversion");
-    let event2_emit = trace_event_tokens(fixed2, "errare: error conversion done");
+    let emit = trace_event_tokens(fixed, "errare: error conversion");
     quote! {
-        let __errare_should_trace_from = if let Ok(__g) = ::errare::Errare::get_global() {
-            match __g.config.tracing_mode {
-                ::errare::TracingMode::Off    => false,
-                ::errare::TracingMode::Force  => #force_b,
-                ::errare::TracingMode::OptIn  => #opt_in_b,
-                ::errare::TracingMode::OptOut => #opt_out_b,
-            }
-        } else { false };
-        if __errare_should_trace_from {
-            if let Ok(__g) = ::errare::Errare::get_global() {
-                #event1_emit
-            }
+        if let Some(__g) = #global {
+            #emit
         }
-        let __errare_result = { #body };
-        if __errare_should_trace_from {
-            if let Ok(__g) = ::errare::Errare::get_global() {
-                #event2_emit
-            }
-        }
-        __errare_result
+        #body
     }
+}
+
+/// A `#[trace(on-drop)]` on the item or any variant, whatever the `tracing` feature, so that code
+/// which can't be combined with a `Drop` impl fails the same way in every build. Invalid
+/// `#[trace]` attributes are reported by the derive.
+pub fn on_drop_attr(input: &DeriveInput) -> Option<&Attribute> {
+    let variants = match &input.data {
+        Data::Enum(data) => Some(&data.variants),
+        _ => None,
+    };
+    input
+        .attrs
+        .iter()
+        .chain(variants.into_iter().flatten().flat_map(|v| &v.attrs))
+        .find(|attr| parse_trace_attrs(core::slice::from_ref(attr)).is_ok_and(|f| f.on_drop))
 }
 
 /// Generates an `impl Drop` for the type if any `on_drop` flag is set.
@@ -267,99 +222,63 @@ pub fn drop_impl_for(input: &DeriveInput, item_trace: &TraceFlags) -> Result<Tok
     }
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    match &input.data {
+    let body = match &input.data {
         Data::Struct(_) => {
-            let resolved = ResolvedTrace::from_item(item_trace);
-            if !resolved.on_drop {
+            if !item_trace.on_drop {
                 return Ok(quote! {});
             }
-            let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(&resolved);
+            let global = traced_global(item_trace);
             let fixed = quote! { error_type = ::core::any::type_name::<#name #ty_generics>(), };
             let emit = trace_event_tokens(fixed, "errare: destroying error");
-            Ok(quote! {
-                impl #impl_generics Drop for #name #ty_generics #where_clause {
-                    fn drop(&mut self) {
-                        if let Ok(__g) = ::errare::Errare::get_global() {
-                            let __should = match __g.config.tracing_mode {
-                                ::errare::TracingMode::Off    => false,
-                                ::errare::TracingMode::Force  => #force_b,
-                                ::errare::TracingMode::OptIn  => #opt_in_b,
-                                ::errare::TracingMode::OptOut => #opt_out_b,
-                            };
-                            if __should {
-                                #emit
-                            }
-                        }
-                    }
+            quote! {
+                if let Some(__g) = #global {
+                    #emit
                 }
-            })
+            }
         }
         Data::Enum(data) => {
-            let variant_resolved: Vec<(&syn::Variant, ResolvedTrace)> = data
+            let variant_flags: Vec<(&syn::Variant, TraceFlags)> = data
                 .variants
                 .iter()
-                .map(|v| -> Result<(&syn::Variant, ResolvedTrace)> {
-                    let vflags = parse_trace_attrs(&v.attrs)?;
-                    let resolved = ResolvedTrace::resolve(item_trace, &vflags);
-                    Ok((v, resolved))
-                })
+                .map(|v| Ok((v, item_trace.resolve(&parse_trace_attrs(&v.attrs)?))))
                 .collect::<Result<_>>()?;
 
-            if !variant_resolved.iter().any(|(_, r)| r.on_drop) {
+            if !variant_flags.iter().any(|(_, f)| f.on_drop) {
                 return Ok(quote! {});
             }
 
-            let arms: Vec<TokenStream2> = variant_resolved
-                .iter()
-                .map(|(v, resolved)| {
-                    let vname = &v.ident;
-                    let pattern = variant_wildcard_pattern(vname, &v.fields);
-                    if !resolved.on_drop {
-                        return quote! { #pattern => {} };
-                    }
-                    let (force_b, _off_b, opt_in_b, opt_out_b) = trace_mode_arms(resolved);
-                    let vname_str = vname.to_string();
-                    let fixed = quote! {
-                        error_type = ::core::any::type_name::<#name #ty_generics>(),
-                        variant = #vname_str,
-                    };
-                    let emit = trace_event_tokens(fixed, "errare: destroying error");
-                    quote! {
-                        #pattern => {
-                            let __should = match __g.config.tracing_mode {
-                                ::errare::TracingMode::Off    => false,
-                                ::errare::TracingMode::Force  => #force_b,
-                                ::errare::TracingMode::OptIn  => #opt_in_b,
-                                ::errare::TracingMode::OptOut => #opt_out_b,
-                            };
-                            if __should {
-                                #emit
-                            }
-                        }
-                    }
-                })
-                .collect();
-
-            Ok(quote! {
-                impl #impl_generics Drop for #name #ty_generics #where_clause {
-                    fn drop(&mut self) {
-                        if let Ok(__g) = ::errare::Errare::get_global() {
-                            match self {
-                                #(#arms),*
-                            }
-                        }
+            let arms = variant_flags.iter().map(|(v, flags)| {
+                let vname = &v.ident;
+                let pattern = wildcard_pattern(self_prefix(Some(vname)), &v.fields);
+                if !flags.on_drop {
+                    return quote! { #pattern => {} };
+                }
+                let global = traced_global(flags);
+                let vname_str = vname.to_string();
+                let fixed = quote! {
+                    error_type = ::core::any::type_name::<#name #ty_generics>(),
+                    variant = #vname_str,
+                };
+                let emit = trace_event_tokens(fixed, "errare: destroying error");
+                quote! {
+                    #pattern => if let Some(__g) = #global {
+                        #emit
                     }
                 }
-            })
+            });
+            quote! {
+                match self {
+                    #(#arms),*
+                }
+            }
         }
-        Data::Union(_) => Ok(quote! {}),
-    }
-}
-
-fn variant_wildcard_pattern(vname: &Ident, fields: &Fields) -> TokenStream2 {
-    match fields {
-        Fields::Named(_) => quote! { Self::#vname { .. } },
-        Fields::Unnamed(_) => quote! { Self::#vname(..) },
-        Fields::Unit => quote! { Self::#vname },
-    }
+        Data::Union(_) => return Ok(quote! {}),
+    };
+    Ok(quote! {
+        impl #impl_generics Drop for #name #ty_generics #where_clause {
+            fn drop(&mut self) {
+                #body
+            }
+        }
+    })
 }

@@ -1,5 +1,7 @@
 # Errare
 
+NOT READY FOR USE! This is an early experiment. In particular, a lot of the code is LLM-generated and while there was a 'human in the loop' the code has not been human-reviewed to the extent that I would be comfortable advising anyone to use it. The documentation (where it's even present) is currently LLM-generated and I intend to rewrite it completely (I'd wanted to do this before making the code public, but I have a bit of a deadline).
+
 A somewhat-opinionated crate for declaring and using errors.
 
 Error handling often blurs together multiple tasks: error recovery, error reporting, debugging, etc.
@@ -12,11 +14,11 @@ The main contributions of Errare are:
 - Composable abstractions: different derives facilitate, e.g., deriving `Display` without `Error`.
 - Debug mode for debugging errors, so that non-debug-mode doesn't need to worry about error content
   for debugging.
-- Integration with [tracing]() so that errors don't need to contain data which would be unnecessary but
-  for logging.
+- Integration with [tracing](https://docs.rs/tracing/latest/tracing/) so that errors don't need to
+  contain data which would be unnecessary but for logging.
 - Ability to add context to error messages and logging at convenient spots, rather than when an error
   is re-thrown.
-- WIP: separate functionality for error reporting to avoid overloading `display`.
+- WIP (not in this repo): separate functionality for error reporting to avoid overloading `display`.
 
 Example:
 
@@ -41,7 +43,7 @@ pub enum FooError {
 ## Guidelines for error type design
 
 Errare is a library with some opinions on what errors should look like. It works best if you follow
-these guidelines, but shouldn't force you into following them.
+these guidelines, but shouldn't force you into following them. These are WIP and shouldn't be taken too seriously for now.
 
 For more general advice on error handling see TODO.
 
@@ -100,9 +102,9 @@ TODO:
 - share decls of variants for enum subsetting
 - no-std support
   - seems like we can't do any context or metadata stuff
-  - but the basic macros should be OK
+  - but the basic macros should be OK?
 - error handling which supports i18n and a10y, as well as multiple renderers (e.g., html, string, console with colour, etc.)
-  - maybe in a separate crate
+  - separate crate
 - docs
 - examples
 - use and iterate

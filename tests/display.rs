@@ -1,4 +1,20 @@
+#![deny(unused_variables)]
+
 use errare::{Display, Error};
+
+// Fields not used in the display string must not warn.
+#[derive(Debug, Display)]
+pub enum UnusedFieldDisplay {
+    #[display("only {a}")]
+    Named { a: u32, b: u32 },
+}
+
+#[derive(Debug, Display)]
+#[display("only {a}")]
+pub struct UnusedFieldStruct {
+    pub a: u32,
+    pub b: u32,
+}
 
 #[derive(Debug, Display)]
 pub enum EmptyDisplay {}
@@ -204,4 +220,23 @@ fn empty_enum_display() {
 #[test]
 fn empty_braces_struct_display() {
     assert_eq!(EmptyBracesDisplay {}.to_string(), "EmptyBracesDisplay");
+}
+
+// A field named `f` doesn't clash with the formatter.
+#[derive(Debug, Error)]
+#[display("f is {f}")]
+pub struct FieldNamedF {
+    pub f: u32,
+}
+
+#[derive(Debug, Display)]
+pub enum VariantFieldNamedF {
+    #[display("f is {f}")]
+    A { f: u32 },
+}
+
+#[test]
+fn field_named_f() {
+    assert_eq!(FieldNamedF { f: 1 }.to_string(), "f is 1");
+    assert_eq!(VariantFieldNamedF::A { f: 2 }.to_string(), "f is 2");
 }

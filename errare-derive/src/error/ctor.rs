@@ -1,15 +1,14 @@
-use proc_macro2::TokenStream as TokenStream2;
+use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use syn::{
-    Attribute, Data, DeriveInput, Error, Fields, FieldsNamed, FieldsUnnamed, Ident, Meta, Result,
-    Type, punctuated::Punctuated,
+    Attribute, Data, DeriveInput, Error, Fields, Ident, Meta, Result, Type, punctuated::Punctuated,
 };
 
 use super::{
-    trace::{self, ResolvedTrace, TraceFlags},
+    trace::{self, TraceFlags},
     util::{
-        FromDefault, FromDefaultValue, apply_default, context_ref_tokens, is_numeric, self_prefix,
-        unnamed_field_var,
+        FromDefault, check_defaults, construct, default_value, field_default, is_numeric,
+        self_prefix, unnamed_field_var,
     },
 };
 
@@ -17,17 +16,34 @@ fn has_noctor(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("noctor"))
 }
 
+/// `NotFound` -> `not_found`; acronyms are kept together: `HTTPError` -> `http_error`.
 fn to_snake_case(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut prev = '_';
-    for ch in s.chars() {
-        if ch.is_uppercase() && (prev.is_lowercase() || prev.is_ascii_digit()) {
-            out.push('_');
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len() + 4);
+    for (i, &ch) in chars.iter().enumerate() {
+        if i > 0 && ch.is_uppercase() {
+            let prev = chars[i - 1];
+            let next_is_lower = chars.get(i + 1).is_some_and(|c| c.is_lowercase());
+            if prev.is_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_uppercase() && next_is_lower)
+            {
+                out.push('_');
+            }
         }
         out.push(ch.to_ascii_lowercase());
-        prev = ch;
     }
     out
+}
+
+/// An identifier for `name`, escaping keywords: `type` -> `r#type`, `crate` -> `crate_`.
+fn fn_ident(name: &str) -> Ident {
+    match name {
+        // Keywords which can't be raw identifiers.
+        "self" | "super" | "crate" => format_ident!("{name}_"),
+        _ if syn::parse_str::<Ident>(name).is_err() => Ident::new_raw(name, Span::call_site()),
+        _ => format_ident!("{name}"),
+    }
 }
 
 struct CtorAttr {
@@ -101,160 +117,47 @@ fn ctor_expr(name: &Ident, ty: &Type) -> TokenStream2 {
     }
 }
 
-fn ctor_params(fields: &Fields) -> TokenStream2 {
-    match fields {
-        Fields::Named(named) => {
-            let params: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| ctor_param(f.ident.as_ref().unwrap(), &f.ty))
-                .collect();
-            quote! { #(#params),* }
-        }
-        Fields::Unnamed(unnamed) => {
-            let params: Vec<_> = unnamed
-                .unnamed
-                .iter()
-                .enumerate()
-                .map(|(i, f)| ctor_param(&unnamed_field_var(i), &f.ty))
-                .collect();
-            quote! { #(#params),* }
-        }
-        Fields::Unit => quote! {},
-    }
-}
-
-fn ctor_inits_named(named: &FieldsNamed) -> Vec<TokenStream2> {
-    named
-        .named
-        .iter()
-        .map(|f| {
-            let name = f.ident.as_ref().unwrap();
-            let expr = ctor_expr(name, &f.ty);
-            quote! { #name: #expr }
-        })
-        .collect()
-}
-
-fn ctor_exprs_unnamed(unnamed: &FieldsUnnamed) -> Vec<TokenStream2> {
-    unnamed
-        .unnamed
-        .iter()
-        .enumerate()
-        .map(|(i, f)| ctor_expr(&unnamed_field_var(i), &f.ty))
-        .collect()
-}
-
 fn with_debug_metadata(body: TokenStream2) -> TokenStream2 {
     quote! {
         let __errare_result = { #body };
-        #[cfg(debug_assertions)]
-        if let Ok(__errare_global) = ::errare::Errare::get_global() {
-            if __errare_global.config.debug_mode {
-                let _ = __errare_global.create_error_metadata(::std::format!("{:#?}", &__errare_result));
-            }
-        }
+        ::errare::__private::record_error(&__errare_result);
         __errare_result
     }
 }
 
-fn ctor_body(vname: Option<&Ident>, fields: &Fields) -> TokenStream2 {
-    let prefix = self_prefix(vname);
-    match fields {
-        Fields::Named(named) => {
-            let inits = ctor_inits_named(named);
-            quote! { #prefix { #(#inits),* } }
-        }
-        Fields::Unnamed(unnamed) => {
-            let exprs = ctor_exprs_unnamed(unnamed);
-            quote! { #prefix(#(#exprs),*) }
-        }
-        Fields::Unit => prefix,
-    }
-}
+const VARIANT_ONLY_ON_ENUM: &str = "variant name is only allowed in enum-level #[ctor]";
 
-fn named_ctor_with_defaults_parts(
-    named: &FieldsNamed,
-    defaults: &[FromDefault],
-) -> (Vec<TokenStream2>, Vec<TokenStream2>) {
-    let params: Vec<_> = named
-        .named
-        .iter()
-        .filter(|f| {
-            let fname = f.ident.as_ref().unwrap();
-            !matches!(
-                defaults.iter().find_map(|d| d.value_for_name(fname)),
-                Some(FromDefaultValue::Expr(_) | FromDefaultValue::ContextRef(_))
-            )
-        })
-        .map(|f| ctor_param(f.ident.as_ref().unwrap(), &f.ty))
-        .collect();
-    let inits: Vec<_> = named
-        .named
-        .iter()
-        .map(|f| {
-            let fname = f.ident.as_ref().unwrap();
-            match defaults.iter().find_map(|d| d.value_for_name(fname)) {
-                Some(FromDefaultValue::Expr(expr)) => {
-                    let init = apply_default(expr, &f.ty);
-                    quote! { #fname: #init }
-                }
-                Some(FromDefaultValue::ContextRef(key)) => {
-                    let ctx = context_ref_tokens(key);
-                    quote! { #fname: #ctx }
-                }
-                _ => {
-                    let val = ctor_expr(fname, &f.ty);
-                    quote! { #fname: #val }
-                }
-            }
-        })
-        .collect();
-    (params, inits)
-}
-
-fn unnamed_ctor_with_defaults_parts(
-    unnamed: &FieldsUnnamed,
-    defaults: &[FromDefault],
-) -> (Vec<TokenStream2>, Vec<TokenStream2>) {
-    let mut param_counter = 0usize;
-    let mut params = vec![];
-    let exprs: Vec<_> = unnamed
-        .unnamed
-        .iter()
-        .enumerate()
-        .map(
-            |(i, f)| match defaults.iter().find_map(|d| d.value_for_index(i)) {
-                Some(FromDefaultValue::Expr(expr)) => apply_default(expr, &f.ty),
-                Some(FromDefaultValue::ContextRef(key)) => context_ref_tokens(key),
-                _ => {
-                    let var = unnamed_field_var(param_counter);
-                    param_counter += 1;
-                    params.push(ctor_param(&var, &f.ty));
-                    ctor_expr(&var, &f.ty)
-                }
-            },
-        )
-        .collect();
-    (params, exprs)
-}
-
-fn ctor_with_defaults(
+/// A constructor function: one parameter per field without an expression or context default.
+fn ctor_fn(
+    fn_name: &Ident,
     vname: Option<&Ident>,
     fields: &Fields,
     defaults: &[FromDefault],
-) -> (TokenStream2, TokenStream2) {
-    let prefix = self_prefix(vname);
-    match fields {
-        Fields::Named(named) => {
-            let (params, inits) = named_ctor_with_defaults_parts(named, defaults);
-            (quote! { #(#params),* }, quote! { #prefix { #(#inits),* } })
-        }
-        Fields::Unnamed(unnamed) => {
-            let (params, exprs) = unnamed_ctor_with_defaults_parts(unnamed, defaults);
-            (quote! { #(#params),* }, quote! { #prefix(#(#exprs),*) })
-        }
-        Fields::Unit => (quote! {}, prefix),
+    type_ref: &TokenStream2,
+    flags: &TraceFlags,
+    doc: &str,
+) -> TokenStream2 {
+    let mut params = vec![];
+    let values: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            default_value(field_default(defaults, i, f), &f.ty).unwrap_or_else(|| {
+                let var = f
+                    .ident
+                    .clone()
+                    .unwrap_or_else(|| unnamed_field_var(params.len()));
+                params.push(ctor_param(&var, &f.ty));
+                ctor_expr(&var, &f.ty)
+            })
+        })
+        .collect();
+    let body = construct(self_prefix(vname), fields, values);
+    let body = trace::with_trace_ctor(with_debug_metadata(body), type_ref, flags);
+    quote! {
+        #[doc = #doc]
+        #[track_caller]
+        pub fn #fn_name(#(#params),*) -> Self { #body }
     }
 }
 
@@ -280,27 +183,31 @@ pub(super) fn ctor_impl(input: &DeriveInput, item_trace: &TraceFlags) -> Result<
 
     let fns: Vec<TokenStream2> = match &input.data {
         Data::Struct(data) => {
-            let resolved = ResolvedTrace::from_item(item_trace);
-            let params = ctor_params(&data.fields);
-            let body = trace::with_trace_ctor(
-                with_debug_metadata(ctor_body(None, &data.fields)),
+            let mut fns = vec![ctor_fn(
+                &format_ident!("new"),
+                None,
+                &data.fields,
+                &[],
                 &type_ref,
-                &resolved,
-            );
-            let ctor_defaults = item_ctor.map(|(_, c)| c.defaults).unwrap_or_default();
-            let (wd_params, wd_body_raw) = ctor_with_defaults(None, &data.fields, &ctor_defaults);
-            let wd_body =
-                trace::with_trace_ctor(with_debug_metadata(wd_body_raw), &type_ref, &resolved);
-            vec![
-                quote! {
-                    #[track_caller]
-                    pub fn new(#params) -> Self { #body }
-                },
-                quote! {
-                    #[track_caller]
-                    pub fn with_defaults(#wd_params) -> Self { #wd_body }
-                },
-            ]
+                item_trace,
+                &format!("Creates a `{name}`."),
+            )];
+            if let Some((attr, ctor)) = &item_ctor {
+                if ctor.variant.is_some() {
+                    return Err(Error::new_spanned(*attr, VARIANT_ONLY_ON_ENUM));
+                }
+                check_defaults(&ctor.defaults, &data.fields, attr)?;
+                fns.push(ctor_fn(
+                    &format_ident!("with_defaults"),
+                    None,
+                    &data.fields,
+                    &ctor.defaults,
+                    &type_ref,
+                    item_trace,
+                    &format!("Creates a `{name}`, using the defaults from `#[ctor]`."),
+                ));
+            }
+            fns
         }
         Data::Enum(data) => {
             let mut fns: Vec<TokenStream2> = vec![];
@@ -319,16 +226,17 @@ pub(super) fn ctor_impl(input: &DeriveInput, item_trace: &TraceFlags) -> Result<
                     .ok_or_else(|| {
                         Error::new_spanned(*attr, format!("variant `{vname}` not found in enum"))
                     })?;
-                let v_trace = trace::parse_trace_attrs(&v.attrs)?;
-                let resolved = ResolvedTrace::resolve(item_trace, &v_trace);
-                let (new_params, new_body_raw) =
-                    ctor_with_defaults(Some(vname), &v.fields, &ctor.defaults);
-                let new_body =
-                    trace::with_trace_ctor(with_debug_metadata(new_body_raw), &type_ref, &resolved);
-                fns.push(quote! {
-                    #[track_caller]
-                    pub fn new(#new_params) -> Self { #new_body }
-                });
+                check_defaults(&ctor.defaults, &v.fields, attr)?;
+                let flags = item_trace.resolve(&trace::parse_trace_attrs(&v.attrs)?);
+                fns.push(ctor_fn(
+                    &format_ident!("new"),
+                    Some(vname),
+                    &v.fields,
+                    &ctor.defaults,
+                    &type_ref,
+                    &flags,
+                    &format!("Creates a `{name}::{vname}`, using the defaults from `#[ctor]`."),
+                ));
             }
 
             for v in &data.variants {
@@ -343,11 +251,9 @@ pub(super) fn ctor_impl(input: &DeriveInput, item_trace: &TraceFlags) -> Result<
                         ));
                     }
                     if vc.variant.is_some() {
-                        return Err(Error::new_spanned(
-                            *vattr,
-                            "variant name is only allowed in enum-level #[ctor]",
-                        ));
+                        return Err(Error::new_spanned(*vattr, VARIANT_ONLY_ON_ENUM));
                     }
+                    check_defaults(&vc.defaults, &v.fields, vattr)?;
                 }
 
                 if has_noctor_v {
@@ -355,30 +261,29 @@ pub(super) fn ctor_impl(input: &DeriveInput, item_trace: &TraceFlags) -> Result<
                 }
 
                 let vname = &v.ident;
-                let v_trace = trace::parse_trace_attrs(&v.attrs)?;
-                let resolved = ResolvedTrace::resolve(item_trace, &v_trace);
-                let fn_name = format_ident!("{}", to_snake_case(&vname.to_string()));
-                let params = ctor_params(&v.fields);
-                let body = trace::with_trace_ctor(
-                    with_debug_metadata(ctor_body(Some(vname), &v.fields)),
+                let flags = item_trace.resolve(&trace::parse_trace_attrs(&v.attrs)?);
+                let snake = to_snake_case(&vname.to_string());
+                fns.push(ctor_fn(
+                    &fn_ident(&snake),
+                    Some(vname),
+                    &v.fields,
+                    &[],
                     &type_ref,
-                    &resolved,
-                );
-                fns.push(quote! {
-                    #[track_caller]
-                    pub fn #fn_name(#params) -> Self { #body }
-                });
+                    &flags,
+                    &format!("Creates a `{name}::{vname}`."),
+                ));
 
-                let wd_defaults = variant_ctor.map(|(_, vc)| vc.defaults).unwrap_or_default();
-                let wd_fn_name = format_ident!("{}_with_defaults", fn_name);
-                let (wd_params, wd_body_raw) =
-                    ctor_with_defaults(Some(vname), &v.fields, &wd_defaults);
-                let wd_body =
-                    trace::with_trace_ctor(with_debug_metadata(wd_body_raw), &type_ref, &resolved);
-                fns.push(quote! {
-                    #[track_caller]
-                    pub fn #wd_fn_name(#wd_params) -> Self { #wd_body }
-                });
+                if let Some((_, vc)) = variant_ctor {
+                    fns.push(ctor_fn(
+                        &format_ident!("{snake}_with_defaults"),
+                        Some(vname),
+                        &v.fields,
+                        &vc.defaults,
+                        &type_ref,
+                        &flags,
+                        &format!("Creates a `{name}::{vname}`, using the defaults from `#[ctor]`."),
+                    ));
+                }
             }
 
             fns

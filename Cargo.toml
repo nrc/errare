@@ -8,9 +8,6 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/nrc/errare"
 
-[workspace.lints.rust]
-missing_docs = "warn"
-
 [workspace.lints.clippy]
 too_many_arguments = "allow"
 
@@ -28,12 +25,10 @@ repository.workspace = true
 description = "Library crate for defining and using errors"
 
 [features]
-tokio = ["dep:tokio", "errare-derive/tokio"]
 tracing = ["dep:tracing", "errare-derive/tracing"]
 
 [dependencies]
 errare-derive = { path = "errare-derive" }
-tokio = { version = "1", features = ["rt", "macros"], optional = true }
 tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]

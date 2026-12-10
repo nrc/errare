@@ -1,4 +1,4 @@
-use core::{cell::RefCell, fmt::Write};
+use core::cell::RefCell;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -6,45 +6,29 @@ use std::{
 
 use crate::{Context, ContextKey, ContextValue, ErrareError};
 
+type ContextMap = HashMap<ContextKey, ContextValue>;
+
 impl Context {
+    /// Runs `f` on this kind of context's storage; `Ok(None)` if context is ignored.
+    fn with_map<T>(&self, f: impl FnOnce(&mut ContextMap) -> T) -> Result<Option<T>, ErrareError> {
+        match self {
+            Context::None => Err(ErrareError::NoContext),
+            Context::Ignore => Ok(None),
+            Context::Global => Ok(Some(f(&mut *GLOBAL_CONTEXT.lock()?))),
+            Context::ThreadLocal => Ok(Some(THREAD_LOCAL_CONTEXT.with_borrow_mut(f))),
+        }
+    }
+
     pub(crate) fn add(
         &self,
         key: ContextKey,
         value: ContextValue,
     ) -> Result<Option<ContextValue>, ErrareError> {
-        match self {
-            Context::None => Err(ErrareError::NoContext),
-            Context::Ignore => Ok(None),
-            Context::Global => {
-                let mut ctxt = GLOBAL_CONTEXT.lock()?;
-                Ok(ctxt.insert(key, value))
-            }
-            Context::ThreadLocal => {
-                Ok(THREAD_LOCAL_CONTEXT.with(|ctxt| ctxt.borrow_mut().insert(key, value)))
-            }
-            #[cfg(feature = "tokio")]
-            Context::TokioTaskLocal => {
-                Ok(TASK_LOCAL_CONTEXT.with(|cell| cell.borrow_mut().insert(key, value)))
-            }
-        }
+        Ok(self.with_map(|m| m.insert(key, value))?.flatten())
     }
 
     pub(crate) fn remove(&self, key: ContextKey) -> Result<Option<ContextValue>, ErrareError> {
-        match self {
-            Context::None => Err(ErrareError::NoContext),
-            Context::Ignore => Ok(None),
-            Context::Global => {
-                let mut ctxt = GLOBAL_CONTEXT.lock()?;
-                Ok(ctxt.remove(key))
-            }
-            Context::ThreadLocal => {
-                Ok(THREAD_LOCAL_CONTEXT.with(|ctxt| ctxt.borrow_mut().remove(key)))
-            }
-            #[cfg(feature = "tokio")]
-            Context::TokioTaskLocal => {
-                Ok(TASK_LOCAL_CONTEXT.with(|cell| cell.borrow_mut().remove(key)))
-            }
-        }
+        Ok(self.with_map(|m| m.remove(key))?.flatten())
     }
 
     pub(crate) fn with<T>(
@@ -52,100 +36,35 @@ impl Context {
         key: ContextKey,
         f: impl FnOnce(&ContextValue) -> T,
     ) -> Result<Option<T>, ErrareError> {
-        match self {
-            Context::None => Err(ErrareError::NoContext),
-            Context::Ignore => Ok(None),
-            Context::Global => {
-                let ctxt = GLOBAL_CONTEXT.lock()?;
-                let Some(value) = ctxt.get(key) else {
-                    return Ok(None);
-                };
-                Ok(Some(f(value)))
-            }
-            Context::ThreadLocal => Ok(THREAD_LOCAL_CONTEXT.with(|ctxt| {
-                let ctxt = ctxt.borrow();
-                ctxt.get(key).map(f)
-            })),
-            #[cfg(feature = "tokio")]
-            Context::TokioTaskLocal => Ok(TASK_LOCAL_CONTEXT.with(|cell| {
-                let cell = cell.borrow();
-                cell.get(key).map(f)
-            })),
-        }
+        Ok(self.with_map(|m| m.get(key).map(f))?.flatten())
     }
 
-    #[allow(dead_code)]
+    #[cfg(debug_assertions)]
     pub(crate) fn with_mut<T>(
         &self,
         key: ContextKey,
         f: impl FnOnce(&mut ContextValue) -> T,
     ) -> Result<Option<T>, ErrareError> {
-        match self {
-            Context::None => Err(ErrareError::NoContext),
-            Context::Ignore => Ok(None),
-            Context::Global => {
-                let mut ctxt = GLOBAL_CONTEXT.lock()?;
-                let Some(value) = ctxt.get_mut(key) else {
-                    return Ok(None);
-                };
-                Ok(Some(f(value)))
-            }
-            Context::ThreadLocal => Ok(THREAD_LOCAL_CONTEXT.with(|ctxt| {
-                let mut ctxt = ctxt.borrow_mut();
-                ctxt.get_mut(key).map(f)
-            })),
-            #[cfg(feature = "tokio")]
-            Context::TokioTaskLocal => Ok(TASK_LOCAL_CONTEXT.with(|cell| {
-                let mut cell = cell.borrow_mut();
-                cell.get_mut(key).map(f)
-            })),
-        }
+        Ok(self.with_map(|m| m.get_mut(key).map(f))?.flatten())
     }
 
+    /// The `Debug` output of every context value, excluding errare's own metadata.
     pub fn clone_debug(&self) -> Option<HashMap<ContextKey, String>> {
-        fn clone_debug_inner(
-            inner: &HashMap<ContextKey, ContextValue>,
-        ) -> Option<HashMap<ContextKey, String>> {
-            inner
-                .iter()
-                .map(|(k, v)| {
-                    let mut buf = String::new();
-                    write!(&mut buf, "{v:#?}").ok()?;
-                    Some((*k, buf))
-                })
+        self.with_map(|m| {
+            m.iter()
+                .filter(|(k, _)| !k.is_empty())
+                .map(|(k, v)| (*k, format!("{v:#?}")))
                 .collect()
-        }
-
-        match self {
-            Context::None => None,
-            Context::Ignore => Some(HashMap::new()),
-            Context::Global => {
-                let ctxt = GLOBAL_CONTEXT.lock().ok()?;
-                clone_debug_inner(&ctxt)
-            }
-            Context::ThreadLocal => THREAD_LOCAL_CONTEXT.with(|cell| {
-                let ctxt = cell.borrow();
-                clone_debug_inner(&ctxt)
-            }),
-            #[cfg(feature = "tokio")]
-            Context::TokioTaskLocal => TASK_LOCAL_CONTEXT.with(|cell| {
-                let ctxt = cell.borrow();
-                clone_debug_inner(&ctxt)
-            }),
-        }
+        })
+        .ok()
+        .map(Option::unwrap_or_default)
     }
 }
 
-static GLOBAL_CONTEXT: LazyLock<Mutex<HashMap<ContextKey, ContextValue>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static GLOBAL_CONTEXT: LazyLock<Mutex<ContextMap>> = LazyLock::new(Default::default);
 
 thread_local! {
-    static THREAD_LOCAL_CONTEXT: RefCell<HashMap<ContextKey, ContextValue>> = RefCell::new(HashMap::new());
-}
-
-#[cfg(feature = "tokio")]
-tokio::task_local! {
-    pub(crate) static TASK_LOCAL_CONTEXT: RefCell<HashMap<ContextKey, ContextValue>>;
+    static THREAD_LOCAL_CONTEXT: RefCell<ContextMap> = RefCell::default();
 }
 
 #[cfg(test)]
@@ -155,12 +74,13 @@ mod test {
 
     #[test]
     fn test_context_none() {
-        let e = Errare::init(Config {
-            context: Context::None,
-            debug_mode: false,
-            ..Config::default()
-        })
-        .unwrap();
+        let e = Errare {
+            config: Config {
+                context: Context::None,
+                debug_mode: false,
+                ..Config::default()
+            },
+        };
 
         assert!(matches!(
             e.get_context::<&'static str>("foo"),
@@ -170,12 +90,13 @@ mod test {
 
     #[test]
     fn test_context_ignore() {
-        let e = Errare::init(Config {
-            context: Context::Ignore,
-            debug_mode: false,
-            ..Config::default()
-        })
-        .unwrap();
+        let e = Errare {
+            config: Config {
+                context: Context::Ignore,
+                debug_mode: false,
+                ..Config::default()
+            },
+        };
 
         assert!(matches!(
             e.get_context::<&'static str>("foo"),
@@ -184,60 +105,85 @@ mod test {
     }
 
     #[test]
+    fn test_context_none_still_runs_body() {
+        let e = Errare {
+            config: Config {
+                context: Context::None,
+                ..Config::default()
+            },
+        };
+
+        assert_eq!(
+            e.with_context([("foo", Box::new(1u32) as ContextValue)], || 5),
+            5
+        );
+    }
+
+    #[test]
+    fn test_with_context_macro_without_global() {
+        assert_eq!(crate::with_context!(foo = 1u32 => { 5 }), 5);
+        assert_eq!(crate::with_debug_context!(foo = 1u32 => { 6 }), 6);
+    }
+
+    #[test]
     fn test_thread_local_context() {
-        let e = Errare::init(Config {
-            context: Context::ThreadLocal,
-            debug_mode: false,
-            ..Config::default()
-        })
-        .unwrap();
+        let e = Errare {
+            config: Config {
+                context: Context::ThreadLocal,
+                debug_mode: false,
+                ..Config::default()
+            },
+        };
 
         e.with_context(Some(("tl_foo", Box::new("world") as ContextValue)), || {
             let world: &'static str = e.get_context("tl_foo").unwrap();
             assert_eq!(world, "world");
             e.get_context::<&'static str>("tl_bar").unwrap_err();
-        })
-        .unwrap();
+        });
 
         e.get_context::<&'static str>("tl_foo").unwrap_err();
     }
 
-    #[cfg(feature = "tokio")]
-    #[tokio::test]
-    async fn test_tokio_task_local_context() {
-        Errare::run_sync(
-            Config {
-                context: Context::TokioTaskLocal,
-                debug_mode: false,
+    #[test]
+    fn test_context_restored_with_repeated_keys_and_panics() {
+        let e = Errare {
+            config: Config {
+                context: Context::ThreadLocal,
                 ..Config::default()
             },
-            |e| {
-                e.with_context([("ttl_foo", Box::new("tokio") as ContextValue)], || {
-                    let v: &'static str = e.get_context("ttl_foo").unwrap();
-                    assert_eq!(v, "tokio");
-                    e.get_context::<&'static str>("ttl_bar").unwrap_err();
-                })
-                .unwrap();
-                e.get_context::<&'static str>("ttl_foo").unwrap_err();
-            },
-        );
+        };
+
+        let repeated = [
+            ("rp_foo", Box::new(1u32) as ContextValue),
+            ("rp_foo", Box::new(2u32) as ContextValue),
+        ];
+        e.with_context(repeated, || {
+            assert_eq!(e.get_context::<u32>("rp_foo").unwrap(), 2);
+        });
+        e.get_context::<u32>("rp_foo").unwrap_err();
+
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            e.with_context([("rp_bar", Box::new(1u32) as ContextValue)], || panic!())
+        }))
+        .unwrap_err();
+        e.get_context::<u32>("rp_bar").unwrap_err();
     }
 
     #[test]
     fn test_global_context() {
-        let e = Errare::init(Config {
-            context: Context::Global,
-            debug_mode: false,
-            ..Config::default()
-        })
-        .unwrap();
+        let e = Errare {
+            config: Config {
+                context: Context::Global,
+                debug_mode: false,
+                ..Config::default()
+            },
+        };
 
         e.with_context([("foo", Box::new("hello") as ContextValue)], || {
             let hello: &'static str = e.get_context("foo").unwrap();
             assert_eq!(hello, "hello");
             e.get_context::<&'static str>("bar").unwrap_err();
-        })
-        .unwrap();
+        });
 
         e.get_context::<&'static str>("foo").unwrap_err();
     }

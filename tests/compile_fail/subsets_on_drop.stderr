@@ -1,0 +1,5 @@
+error: `#[subsets]` can't move fields out of a type with `#[trace(on-drop)]`, because it implements `Drop`; use `into Variant(@)` to convert the whole value
+ --> tests/compile_fail/subsets_on_drop.rs:4:11
+  |
+4 | #[subsets(Target, Wrapper into Wrapped(@))]
+  |           ^^^^^^

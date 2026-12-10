@@ -1,3 +1,6 @@
+//! Procedural macros for errare; use them through the `errare` crate.
+#![warn(missing_docs)]
+
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
@@ -6,7 +9,6 @@ use syn::{DeriveInput, parse_macro_input};
 mod display;
 mod error;
 mod main_;
-mod test;
 
 /// See [`errare::Error`].
 #[proc_macro_derive(
@@ -64,8 +66,8 @@ pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
 /// See [`errare::main`].
 #[proc_macro_attribute]
 pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
-    let _ = args;
-    main_::expand(input.into())
+    check_no_args(args, "main")
+        .and_then(|()| main_::expand(input.into(), false))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
@@ -73,10 +75,22 @@ pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
 /// See [`errare::test`].
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
-    let _ = args;
-    test::expand(input.into())
+    check_no_args(args, "test")
+        .and_then(|()| main_::expand(input.into(), true))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
+}
+
+fn check_no_args(args: TokenStream, name: &str) -> syn::Result<()> {
+    let args = TokenStream2::from(args);
+    if args.is_empty() {
+        Ok(())
+    } else {
+        Err(syn::Error::new_spanned(
+            args,
+            format!("`#[errare::{name}]` takes no arguments"),
+        ))
+    }
 }
 
 fn expand(input: DeriveInput, with_error_impl: bool) -> syn::Result<TokenStream2> {

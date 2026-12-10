@@ -80,32 +80,18 @@ fn noctor_variant_skips_only_that_variant() {
     assert!(matches!(err, NoctorVariant::Generated));
 }
 
-#[test]
-fn with_defaults_struct_same_as_new() {
-    let err = NamedCtor::with_defaults(42, "oops");
-    assert_eq!(err.code, 42);
-    assert_eq!(err.message, "oops");
+#[derive(Debug, Error)]
+pub enum CtorNames {
+    HTTPError,
+    IOError,
+    Type,
+    Crate,
 }
 
 #[test]
-fn with_defaults_tuple_struct_same_as_new() {
-    let err = TupleCtor::with_defaults(42, "oops");
-    assert_eq!(err.0, 42);
-    assert_eq!(err.1, "oops");
-}
-
-#[test]
-fn with_defaults_unit_struct_same_as_new() {
-    let err = UnitCtor::with_defaults();
-    assert_eq!(err.to_string(), "UnitCtor");
-}
-
-#[test]
-fn with_defaults_enum_variant_same_as_variant_fn() {
-    let err = EnumCtor::named_with_defaults(42, "oops");
-    assert!(matches!(err, EnumCtor::Named { code: 42, .. }));
-    let err = EnumCtor::tuple_with_defaults(42, "oops");
-    assert!(matches!(err, EnumCtor::Tuple(42, _)));
-    let err = EnumCtor::unit_with_defaults();
-    assert!(matches!(err, EnumCtor::Unit));
+fn ctor_names_split_acronyms_and_escape_keywords() {
+    assert!(matches!(CtorNames::http_error(), CtorNames::HTTPError));
+    assert!(matches!(CtorNames::io_error(), CtorNames::IOError));
+    assert!(matches!(CtorNames::r#type(), CtorNames::Type));
+    assert!(matches!(CtorNames::crate_(), CtorNames::Crate));
 }

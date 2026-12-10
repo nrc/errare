@@ -59,7 +59,7 @@ pub enum InternalErrorKind {
     #[display("unsuccessful HTTP request or upgrade")]
     Http,
     /// An error in serialization or deserialization.
-    #[display("erialization/deserialization error")]
+    #[display("serialization/deserialization error")]
     SerDe,
     /// An error in I/O.
     #[display("I/O error")]

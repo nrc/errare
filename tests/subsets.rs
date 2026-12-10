@@ -16,6 +16,91 @@ pub enum Big {
     Extra,
 }
 
+// Every `#[subsets]` attribute is used.
+#[derive(Debug, Error)]
+#[subsets(RepeatedA)]
+#[subsets(RepeatedB)]
+pub enum Repeated {
+    X,
+}
+
+#[derive(Debug)]
+pub enum RepeatedA {
+    X,
+}
+
+#[derive(Debug)]
+pub enum RepeatedB {
+    X,
+}
+
+#[test]
+fn subsets_repeated() {
+    let _: RepeatedA = Repeated::X.into();
+    let _: RepeatedB = Repeated::X.into();
+}
+
+// Forwarded fields are converted with `Into`.
+#[derive(Debug, Error)]
+#[subsets(Widened)]
+pub enum Narrow {
+    Code(u16),
+    Named { code: u16 },
+}
+
+#[derive(Debug, Error)]
+#[subsets(Widened)]
+pub struct NarrowStruct(pub u16);
+
+#[derive(Debug)]
+pub enum Widened {
+    Code(u32),
+    Named { code: u32 },
+    NarrowStruct(u32),
+}
+
+#[test]
+fn subsets_forwarding_converts_fields() {
+    assert!(matches!(Widened::from(Narrow::Code(1)), Widened::Code(1)));
+    assert!(matches!(
+        Widened::from(Narrow::Named { code: 2 }),
+        Widened::Named { code: 2 }
+    ));
+    assert!(matches!(
+        Widened::from(NarrowStruct(3)),
+        Widened::NarrowStruct(3)
+    ));
+}
+
+// `@` in `into` converts the input with `Into`.
+#[derive(Debug, Error)]
+#[subsets(KindWrapper into Wrapped(@))]
+pub enum Leaf {
+    X,
+}
+
+#[derive(Debug)]
+pub struct Kind;
+
+impl From<Leaf> for Kind {
+    fn from(_: Leaf) -> Self {
+        Kind
+    }
+}
+
+#[derive(Debug)]
+pub enum KindWrapper {
+    Wrapped(Kind),
+}
+
+#[test]
+fn subsets_into_converts_input() {
+    assert!(matches!(
+        KindWrapper::from(Leaf::X),
+        KindWrapper::Wrapped(Kind)
+    ));
+}
+
 #[test]
 fn subset_tuple_variant() {
     let small = Small::tuple("oops");
@@ -556,6 +641,29 @@ fn subset_into_pattern_match_plain() {
     assert!(matches!(t, PatMatchTarget::Other(3)));
 }
 
+// Pattern-match on a multi-field variant: one tuple element per field, and args converted with
+// `Into`.
+#[derive(Debug, Error)]
+#[subsets(MultiPatTarget)]
+pub enum MultiPatSource {
+    #[subset_into((Some(x), code) => Present(x, code), (None, code) => Absent(code))]
+    Wrapped(Option<u16>, u16),
+}
+
+#[derive(Debug)]
+pub enum MultiPatTarget {
+    Present(u32, u32),
+    Absent(u32),
+}
+
+#[test]
+fn subset_into_pattern_multi_field() {
+    let t: MultiPatTarget = MultiPatSource::Wrapped(Some(1), 2).into();
+    assert!(matches!(t, MultiPatTarget::Present(1, 2)));
+    let t: MultiPatTarget = MultiPatSource::Wrapped(None, 3).into();
+    assert!(matches!(t, MultiPatTarget::Absent(3)));
+}
+
 // Pattern-match with a wildcard: bound variable not needed on the RHS.
 #[derive(Debug, Error)]
 #[subsets(WildcardPatTarget)]
@@ -619,4 +727,22 @@ pub enum ComplexExprTarget {
 fn subset_into_pattern_complex_rhs_expr() {
     let t: ComplexExprTarget = ComplexExprSource::Num(5).into();
     assert!(matches!(t, ComplexExprTarget::Doubled(10)));
+}
+
+// Fields which `#[subset_into]` doesn't use don't warn.
+#[deny(unused_variables)]
+pub mod unused_fields {
+    use errare::Error;
+
+    #[derive(Debug, Error)]
+    #[subsets(Target)]
+    pub enum Source {
+        #[subset_into(Msg(.msg))]
+        Named { msg: String, code: u32 },
+    }
+
+    #[derive(Debug)]
+    pub enum Target {
+        Msg(String),
+    }
 }

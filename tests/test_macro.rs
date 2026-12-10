@@ -6,8 +6,8 @@ fn test_macro_sets_global() {
     Errare::get_global().unwrap();
 }
 
-// Verify that a second test in the same binary also works (set_global silently
-// no-ops after the first call, but get_global still returns the instance).
+// Verify that a second test in the same binary also works (init fails after the first call, but
+// get_global still returns the instance).
 #[errare::test]
 fn test_macro_second_test() {
     Errare::get_global().unwrap();
@@ -18,8 +18,7 @@ fn test_macro_second_test() {
 fn test_macro_with_context() {
     let result = errare::with_context!(test_key = "hello".to_string() => {
         Errare::get_global().unwrap().get_context::<String>("test_key").unwrap()
-    })
-    .unwrap();
+    });
     assert_eq!(result, "hello");
 }
 
@@ -47,8 +46,13 @@ pub struct TestOp {
 fn test_macro_context_ref_syntax() {
     let err = errare::with_context!(operation = "upload".to_string() => {
         TestOp::with_defaults("failed")
-    })
-    .unwrap();
+    });
     assert_eq!(err.op, "upload");
     assert_eq!(err.msg, "failed");
+}
+
+#[errare::test]
+fn test_macro_with_debug_context() {
+    let result = errare::with_debug_context!(debug_key = 1u32 => { 5 });
+    assert_eq!(result, 5);
 }

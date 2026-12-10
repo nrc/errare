@@ -1,70 +1,44 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Error, Fields, Index, LitStr, Result};
+use syn::{Attribute, Data, DeriveInput, Error, Fields, Ident, LitStr, Result};
+
+use crate::error::util::{binding_pattern, self_prefix, wildcard_pattern};
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let name_str = name.to_string();
 
     let fmt_body = match &input.data {
         Data::Struct(data) => {
-            if let Some(lit) = get_display_attr(&input.attrs)? {
-                fmt_expr_for_struct_fields(&data.fields, &lit)
-            } else {
-                quote! { f.write_str(#name_str) }
-            }
+            let display = get_display_attr(&input.attrs)?;
+            let arm = fmt_arm(quote! { Self }, name, &data.fields, display);
+            quote! { match self { #arm } }
         }
         Data::Enum(data) => {
-            let enum_display = get_display_attr(&input.attrs)?;
-
-            if let Some(lit) = enum_display {
-                if let Some(vlit) = data
-                    .variants
-                    .iter()
-                    .find_map(|v| get_display_attr(&v.attrs).transpose())
-                    .transpose()?
-                {
+            let variant_displays = data
+                .variants
+                .iter()
+                .map(|v| get_display_attr(&v.attrs))
+                .collect::<Result<Vec<_>>>()?;
+            if let Some(lit) = get_display_attr(&input.attrs)? {
+                if let Some(vlit) = variant_displays.iter().flatten().next() {
                     return Err(Error::new_spanned(
-                        &vlit,
+                        vlit,
                         "cannot use #[display] on both the enum and its variants",
                     ));
                 }
-                quote! { write!(f, #lit) }
+                quote! { write!(__errare_f, #lit) }
+            } else if data.variants.is_empty() {
+                quote! { unreachable!() }
             } else {
-                let arms: Vec<TokenStream2> = data
+                let arms = data
                     .variants
                     .iter()
-                    .map(|v| {
-                        let vname = &v.ident;
-                        let vname_str = vname.to_string();
-                        if let Some(lit) = get_display_attr(&v.attrs)? {
-                            Ok(fmt_arm_for_variant(v, &lit))
-                        } else {
-                            Ok(match &v.fields {
-                                Fields::Named(_) => quote! {
-                                    Self::#vname { .. } => f.write_str(#vname_str)
-                                },
-                                Fields::Unnamed(_) => quote! {
-                                    Self::#vname(..) => f.write_str(#vname_str)
-                                },
-                                Fields::Unit => quote! {
-                                    Self::#vname => f.write_str(#vname_str)
-                                },
-                            })
-                        }
-                    })
-                    .collect::<Result<_>>()?;
-
-                if arms.is_empty() {
-                    quote! { unreachable!() }
-                } else {
-                    quote! {
-                        match self {
-                            #(#arms,)*
-                        }
-                    }
-                }
+                    .zip(variant_displays)
+                    .map(|(v, display)| {
+                        fmt_arm(self_prefix(Some(&v.ident)), &v.ident, &v.fields, display)
+                    });
+                quote! { match self { #(#arms,)* } }
             }
         }
         Data::Union(_) => {
@@ -77,19 +51,49 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream2> {
 
     Ok(quote! {
         impl #impl_generics ::core::fmt::Display for #name #ty_generics #where_clause {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+            // Fields are bound whether or not the format string uses them.
+            #[allow(unused_variables)]
+            fn fmt(&self, __errare_f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 #fmt_body
             }
         }
     })
 }
 
+/// A match arm for `prefix` (`Self` or `Self::Variant`): its `#[display]` format, or `name`.
+fn fmt_arm(
+    prefix: TokenStream2,
+    name: &Ident,
+    fields: &Fields,
+    display: Option<LitStr>,
+) -> TokenStream2 {
+    match display {
+        Some(lit) => {
+            let lit = match fields {
+                Fields::Unnamed(_) => rewrite_numeric_captures(&lit),
+                _ => lit,
+            };
+            let pat = binding_pattern(prefix, fields);
+            quote! { #pat => write!(__errare_f, #lit) }
+        }
+        None => {
+            let pat = wildcard_pattern(prefix, fields);
+            let name = name.to_string();
+            quote! { #pat => __errare_f.write_str(#name) }
+        }
+    }
+}
+
 fn get_display_attr(attrs: &[Attribute]) -> Result<Option<LitStr>> {
-    attrs
-        .iter()
-        .find(|attr| attr.path().is_ident("display"))
-        .map(|attr| attr.parse_args::<LitStr>())
-        .transpose()
+    let mut displays = attrs.iter().filter(|attr| attr.path().is_ident("display"));
+    let display = displays.next();
+    if let Some(second) = displays.next() {
+        return Err(Error::new_spanned(
+            second,
+            "only one `#[display]` attribute is allowed",
+        ));
+    }
+    display.map(|attr| attr.parse_args::<LitStr>()).transpose()
 }
 
 /// Rewrites {N} and {N:spec} to {_N} and {_N:spec} so that plain numeric
@@ -167,60 +171,4 @@ fn rewrite_numeric_captures(lit: &LitStr) -> LitStr {
     }
 
     LitStr::new(&out, lit.span())
-}
-
-fn fmt_expr_for_struct_fields(fields: &Fields, lit: &LitStr) -> TokenStream2 {
-    match fields {
-        Fields::Named(named) => {
-            let field_names: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| f.ident.as_ref().unwrap())
-                .collect();
-            quote! {
-                let Self { #(#field_names,)* .. } = self;
-                write!(f, #lit)
-            }
-        }
-        Fields::Unnamed(unnamed) => {
-            let lit = rewrite_numeric_captures(lit);
-            let field_vars: Vec<_> = (0..unnamed.unnamed.len())
-                .map(|i| quote::format_ident!("_{}", i))
-                .collect();
-            let indices: Vec<Index> = (0..unnamed.unnamed.len()).map(Index::from).collect();
-            quote! {
-                #(let #field_vars = &self.#indices;)*
-                write!(f, #lit)
-            }
-        }
-        Fields::Unit => quote! { write!(f, #lit) },
-    }
-}
-
-fn fmt_arm_for_variant(variant: &syn::Variant, lit: &LitStr) -> TokenStream2 {
-    let vname = &variant.ident;
-    match &variant.fields {
-        Fields::Named(named) => {
-            let field_names: Vec<_> = named
-                .named
-                .iter()
-                .map(|f| f.ident.as_ref().unwrap())
-                .collect();
-            quote! {
-                Self::#vname { #(#field_names,)* .. } => write!(f, #lit)
-            }
-        }
-        Fields::Unnamed(unnamed) => {
-            let lit = rewrite_numeric_captures(lit);
-            let field_vars: Vec<_> = (0..unnamed.unnamed.len())
-                .map(|i| quote::format_ident!("_{}", i))
-                .collect();
-            quote! {
-                Self::#vname(#(#field_vars,)*) => write!(f, #lit)
-            }
-        }
-        Fields::Unit => quote! {
-            Self::#vname => write!(f, #lit)
-        },
-    }
 }

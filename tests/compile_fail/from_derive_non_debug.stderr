@@ -1,0 +1,16 @@
+error[E0277]: `NoDebug` doesn't implement `Debug`
+ --> tests/compile_fail/from_derive_non_debug.rs:3:10
+  |
+3 | #[derive(errare::From)]
+  |          ^^^^^^^^^^^^ the trait `Debug` is not implemented for `NoDebug`
+  |
+  = note: this error originates in the derive macro `errare::From` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `NoDebug` with `#[derive(Debug)]`
+  |
+1 + #[derive(Debug)]
+2 | pub struct NoDebug;
+  |
+help: add `#![feature(trivial_bounds)]` to the crate attributes to enable
+  |
+1 + #![feature(trivial_bounds)]
+  |

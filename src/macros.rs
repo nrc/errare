@@ -1,5 +1,6 @@
-// Doc tests in this module are `ignore`d since with `cargo test --release`, doc tests are still
-// run in `--debug` which means the metadata functionality is unavailable.
+// Doc tests in this module which use `derive(Error)` or `subsets` are `ignore`d
+// since with `cargo test --release`, doc tests are still compiled with debug assertions, so the
+// generated code calls metadata functions which don't exist in the release build of errare.
 
 /// Derives [`core::fmt::Display`] for a struct or enum.
 ///
@@ -10,7 +11,7 @@
 /// For **structs**, named fields are referenced by name and unnamed (tuple)
 /// fields by zero-based index:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -35,7 +36,7 @@
 /// format string applied to all variants) or on individual variants, but not
 /// both. Variant fields are referenced the same way as struct fields.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -57,7 +58,7 @@
 ///
 /// Without `#[display]`, an item uses its name for the `Display` impl.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Display;
 ///
 /// #[derive(Display)]
@@ -81,13 +82,15 @@ pub use errare_derive::Display;
 ///
 /// A `pub fn new(...)` is generated for structs and a `pub fn variant_name(...)`
 /// (snake_case) is generated for each enum variant. Arguments match the fields
-/// of the struct or variant.
+/// of the struct or variant. Acronyms are kept together (`HTTPError` becomes
+/// `http_error`), and names which are keywords are escaped (`Type` becomes
+/// `r#type`, and `Crate` and `Super` become `crate_` and `super_`).
 ///
 /// Numeric fields (`u8`–`u128`, `i8`–`i128`, `usize`, `isize`, `f32`, `f64`)
 /// use the plain field type. All other fields use `impl Into<FieldType>`, so
 /// callers can pass `&str` where `String` is expected, for example.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -101,7 +104,7 @@ pub use errare_derive::Display;
 /// assert_eq!(format!("{err}"), "not found: 42");
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -116,7 +119,7 @@ pub use errare_derive::Display;
 /// assert_eq!(format!("{err}"), "error 404: not found");
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -142,7 +145,7 @@ pub use errare_derive::Display;
 /// constructors; on an individual variant it suppresses only that variant's
 /// constructor.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -163,8 +166,10 @@ pub use errare_derive::Display;
 ///
 /// # `#[ctor]` attribute
 ///
-/// Generates an additional constructor alongside the default one. Combining
-/// `#[ctor]` and `#[noctor]` on the same item is a compile error.
+/// Generates an additional constructor alongside the default one; without
+/// `#[ctor]` there are no `with_defaults` constructors. Combining `#[ctor]` and
+/// `#[noctor]` on the same item is a compile error, as is a default for a field
+/// which doesn't exist.
 ///
 /// `#[ctor]` takes field defaults using the same syntax as `#[from]`:
 /// `#[ctor(.field = expr)]` for named fields, `#[ctor(.N = expr)]` for positional
@@ -175,7 +180,7 @@ pub use errare_derive::Display;
 /// `with_defaults(non_defaulted_fields)` using the specified defaults for the
 /// remaining fields.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -197,7 +202,7 @@ pub use errare_derive::Display;
 /// **On an enum variant**: generates the normal `foo(all_fields)` plus
 /// `foo_with_defaults(non_defaulted_fields)`.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -216,7 +221,7 @@ pub use errare_derive::Display;
 /// applying the specified defaults. The variant name must come first in the
 /// attribute, before any field defaults. Only one enum-level `#[ctor]` is allowed.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -239,24 +244,22 @@ pub use errare_derive::Display;
 /// # Context-lookup values (`*.id`)
 ///
 /// In any position that accepts an expression or a read field reference
-/// (`.field`), `*.key` may also be written. It expands to:
+/// (`.field`), `*.key` may also be written. It looks up `key` with
+/// [`Errare::get_context`] on the global `Errare`. If there is no global, or no
+/// value of the right type for `key`, it gives `Default::default()` instead, so
+/// the type must implement [`Default`]; lookups happen while handling errors, so
+/// they never panic.
 ///
-/// ```text
-/// errare::Errare::get_global().unwrap().get_context("key").unwrap()
-/// ```
-///
-/// The return type is inferred from the field being assigned. This is valid in:
+/// The type is inferred from the field being assigned. This is valid in:
 /// `#[ctor(.field = *.key)]`, `#[from(.field = *.key)]`,
 /// `#[from(@Type, .field = *.key)]`, `#[from(fn(*.key, @Type))]`,
 /// `#[subset_into(Variant(*.key, .field))]`, and
 /// `#[subsets(Target into Variant(*.key, .field))]`.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// let e = errare::Errare::init(errare::Config::default()).unwrap();
-/// errare::Errare::set_global(e).unwrap();
-/// let e = errare::Errare::get_global().unwrap();
 ///
 /// #[derive(Debug, Error)]
 /// #[ctor(.op = *.operation)]
@@ -267,18 +270,20 @@ pub use errare_derive::Display;
 ///
 /// let err = e.with_context([("operation", Box::new("upload".to_string()) as errare::ContextValue)], || {
 ///     Request::with_defaults("failed")
-/// }).unwrap();
+/// });
 /// assert_eq!(err.op, "upload");
 /// ```
 ///
 /// # `#[from]` attribute
 ///
 /// Generates a [`core::convert::From`] impl. Applied to a struct, it goes on the
-/// struct itself; applied to an enum, it goes on individual variants.
+/// struct itself; applied to an enum, it goes on individual variants. When the
+/// impl converts from a single type (not a tuple), that type must implement `Debug`.
+/// A struct or variant may have only one `#[from]` besides the function-call form.
 ///
 /// For a **single-field** struct or variant, `From<FieldType>` is generated:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -306,7 +311,7 @@ pub use errare_derive::Display;
 /// For a **multi-field** struct or variant, `From<(T1, T2, ...)>` is generated
 /// with the tuple destructured into the fields:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -330,7 +335,7 @@ pub use errare_derive::Display;
 /// `"text"` work where `String` is expected. Numeric types (`u8`–`u128`,
 /// `i8`–`i128`, `usize`, `isize`, `f32`, `f64`) are used directly.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -357,12 +362,10 @@ pub use errare_derive::Display;
 /// `*.key` (context lookup) is also valid as a default value. The field is
 /// filled from context at conversion time rather than from the `From` input:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// let e = errare::Errare::init(errare::Config::default()).unwrap();
-/// errare::Errare::set_global(e).unwrap();
-/// let e = errare::Errare::get_global().unwrap();
 ///
 /// #[derive(Debug, Error)]
 /// #[from(.op = *.operation)]
@@ -375,14 +378,15 @@ pub use errare_derive::Display;
 ///
 /// let err = e.with_context([("operation", Box::new("download".to_string()) as errare::ContextValue)], || {
 ///     Request::from("failed".to_string())
-/// }).unwrap();
+/// });
 /// assert_eq!(err.op, "download");
 /// ```
 ///
 /// ## Explicit source type (`@Type`)
 ///
 /// `#[from(@SomeType)]` generates `From<SomeType>` instead of deriving the
-/// source type from the field types. Non-defaulted fields are filled from
+/// source type from the field types. `SomeType` may be any type, e.g.
+/// `@(String, u32)` or `@&'static str`. Non-defaulted fields are filled from
 /// the input using field access that mirrors the output layout:
 ///
 /// - **Named fields**: `value.field_name` — `SomeType` must have a field of
@@ -394,7 +398,7 @@ pub use errare_derive::Display;
 /// If all fields have defaults, the input argument is named `_value` (unused);
 /// the `From` impl still accepts `SomeType` but ignores the value.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug)]
@@ -412,7 +416,7 @@ pub use errare_derive::Display;
 /// assert_eq!(e.code, 1);
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug)]
@@ -440,7 +444,7 @@ pub use errare_derive::Display;
 /// slot in the positional counter; the counter advances only for fully
 /// auto-assigned (unmapped) unnamed fields.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug)]
@@ -457,7 +461,7 @@ pub use errare_derive::Display;
 /// assert_eq!(e.code, 200);
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug)]
@@ -482,7 +486,7 @@ pub use errare_derive::Display;
 /// `#[from(fn_path(args...))]` generates a `From` impl whose body delegates to
 /// an external function. Each argument is either:
 ///
-/// - `@Type` — a type that becomes part of the `From` input, replaced by
+/// - `@Type` — a type (any type, e.g. `@&'static str`) that becomes part of the `From` input, replaced by
 ///   `value` / `value.0`, `value.1`, … in the call.
 /// - An expression — passed verbatim in the function call.
 /// - `*.key` — a context lookup, expanded at conversion time.
@@ -498,7 +502,7 @@ pub use errare_derive::Display;
 /// place it on the enum itself. Multiple fn-call attrs may appear on the same
 /// item and coexist with the existing `#[from]` / `#[from(@Type, ...)]` forms.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// fn wrap_io(e: std::io::Error) -> MyError { MyError::Io(e) }
@@ -528,10 +532,9 @@ pub use errare_derive::Display;
 ///
 /// # `#[subsets]` attribute
 ///
-/// Generates `From<Self>` impls for a list of target types. Currently only
-/// supported on enums.
+/// Generates `From<Self>` impls for a list of target types.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -555,12 +558,13 @@ pub use errare_derive::Display;
 /// ```
 ///
 /// For **enums**, each variant of `Self` is mapped to the identically-named
-/// variant in the target, forwarding all fields by position or name.
+/// variant in the target, forwarding all fields by position or name with
+/// `.into()`.
 ///
-/// For **structs**, the struct's fields are forwarded positionally to a tuple
-/// variant in the target whose name matches the struct:
+/// For **structs**, the struct's fields are forwarded positionally, with
+/// `.into()`, to a tuple variant in the target whose name matches the struct:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -579,8 +583,10 @@ pub use errare_derive::Display;
 /// assert!(matches!(full, Full::Io(_)));
 /// ```
 ///
-/// The target type must contain every variant required; a mismatch is a
-/// compile error. Multiple targets can be listed: `#[subsets(A, B, C)]`.
+/// The target type must contain every variant required, and must implement `Debug`
+/// (it is formatted for debug metadata); otherwise it is a compile error. Multiple targets can be listed, `#[subsets(A, B, C)]`, or
+/// `#[subsets]` can be repeated. `#[subset_into]` without `#[subsets]` is a
+/// compile error.
 ///
 /// ## `into` variant instantiation expression
 ///
@@ -592,20 +598,21 @@ pub use errare_derive::Display;
 /// `#[subset_into]`: `Variant`, `Variant(args...)`, or
 /// `Variant { field: val, ... }`. Args may be:
 ///
-/// - **`@`** — replaced by the input (`value`); valid for both struct and
-///   enum sources.
-/// - **`.f` or `@.f`** — replaced by `value.f` (field access); valid for
-///   struct sources only.
+/// - **`@`** — replaced by the input, converted with `.into()`; valid for both
+///   struct and enum sources.
+/// - **`.f` or `@.f`** — replaced by `value.f`, converted with `.into()`; valid
+///   for struct sources only.
 /// - A **plain expression** — emitted verbatim.
 /// - **`*.key`** — a context lookup, expanded at conversion time.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
 /// #[subsets(Outer into Wrapped(.msg, .code))]
 /// struct Inner { msg: String, code: u32 }
 ///
+/// #[derive(Debug)]
 /// enum Outer { Wrapped(String, u32) }
 /// // generates: impl From<Inner> for Outer {
 /// //   fn from(value: Inner) -> Self { Outer::Wrapped(value.msg, value.code) }
@@ -616,7 +623,7 @@ pub use errare_derive::Display;
 /// assert!(matches!(outer, Outer::Wrapped(_, 42)));
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// // Enum source — use @ to pass the whole value:
@@ -624,7 +631,9 @@ pub use errare_derive::Display;
 /// #[subsets(Container into Boxed(@), Direct)]
 /// enum Source { A(String), B }
 ///
+/// #[derive(Debug)]
 /// enum Container { Boxed(Source) }
+/// #[derive(Debug)]
 /// enum Direct { A(String), B }
 ///
 /// let s = Source::a("hi");
@@ -639,7 +648,8 @@ pub use errare_derive::Display;
 /// ## `#[subset_into]` per-variant control
 ///
 /// Place `#[subset_into]` on an individual enum variant to override the default
-/// forwarding for that variant when generating the `From` impl.
+/// forwarding for that variant when generating the `From` impl. A variant may
+/// have at most one `#[subset_into]`.
 ///
 /// - **Bare** `#[subset_into]` — same as the default: forward source fields to
 ///   the identically-named target variant (with `.into()` on each field).
@@ -649,6 +659,12 @@ pub use errare_derive::Display;
 ///   variant with an explicit argument list.
 /// - **Custom named** `#[subset_into(Variant { field: arg, ... })]` — construct
 ///   the target variant using struct-literal syntax.
+/// - **Pattern match** `#[subset_into(Pat => Variant(args), ...)]` — for a tuple
+///   variant, one match arm per pattern. With one field, `Pat` matches that
+///   field (`Some(x) => Present(x), None => Absent()`); with more, `Pat` is a
+///   tuple pattern with one element per field (`(Some(x), code) => Present(x, code)`).
+///   Each argument is an expression over the pattern's bindings, converted with
+///   `.into()`.
 ///
 /// In custom tuple and named forms, each argument is either:
 /// - A **field reference** (`.N` for positional, `.field` for named) — replaced
@@ -657,7 +673,7 @@ pub use errare_derive::Display;
 /// - A **plain expression** — emitted verbatim, without `.into()`.
 /// - **`*.key`** — a context lookup, expanded without `.into()`.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::Error;
 ///
 /// #[derive(Debug, Error)]
@@ -694,6 +710,8 @@ pub use errare_derive::Display;
 /// Controls whether constructors, `From` conversions, and `Drop` emit
 /// [`tracing`](https://docs.rs/tracing) events. Requires the `tracing` Cargo
 /// feature; if the feature is absent the attribute is accepted but ignored.
+/// Generated code uses errare's own `tracing` dependency, so a direct dependency
+/// on `tracing` is not needed.
 ///
 /// ### Placement
 ///
@@ -704,7 +722,6 @@ pub use errare_derive::Display;
 /// ### Syntax
 ///
 /// ```text
-/// #[trace]                         // bare — same as no annotation
 /// #[trace(yes)]                    // opt this type in for OptIn mode
 /// #[trace(no)]                     // opt this type out for OptOut mode
 /// #[trace(never)]                  // never trace, even in Force mode
@@ -713,8 +730,8 @@ pub use errare_derive::Display;
 /// #[trace(yes, on-drop, no-from)]  // flags may be combined
 /// ```
 ///
-/// At most one of `yes`, `no`, `never` may appear per attribute use.
-/// `ondrop` and `nofrom` are accepted as synonyms.
+/// Flags are separated by commas. At most one of `yes`, `no`, `never` may appear
+/// per attribute use.
 ///
 /// ### Interaction with `TracingMode`
 ///
@@ -731,12 +748,17 @@ pub use errare_derive::Display;
 /// fields when the value is dropped. The event obeys the same `TracingMode` /
 /// `yes`/`no`/`never` rules.
 ///
+/// `on-drop` on the type or any variant gives the type a `Drop` impl, so fields can't be moved out
+/// of it. `#[subsets]` forms that move fields are a compile error (even without the `tracing`
+/// feature); `#[subsets(Target into Variant(@))]` still works. `on-drop` is a compile error with
+/// [`derive(From)`](crate::From), which generates no `Drop` impl.
+///
 /// ### `no-from`
 ///
-/// Suppresses the two `From`-conversion tracing events for this type/variant
+/// Suppresses the `From`-conversion tracing event for this type/variant
 /// while leaving constructor events unaffected.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::{Config, Error, TracingMode};
 ///
 /// #[derive(Debug, Error)]
@@ -757,9 +779,10 @@ pub use errare_derive::Error;
 ///
 /// All forms of `#[from]` are supported — bare, defaults, explicit source type,
 /// field references, and the function-call form. The rules are identical to those
-/// documented under the `#[from]` attribute section of [`derive(Error)`].
+/// documented under the `#[from]` attribute section of [`derive(Error)`]. Unlike
+/// `derive(Error)`, conversions are not recorded in errare's debug metadata.
 ///
-/// ```rust,ignore
+/// ```
 /// use errare::From;
 ///
 /// #[derive(From)]
@@ -771,7 +794,7 @@ pub use errare_derive::Error;
 /// assert_eq!(w.0, "hello");
 /// ```
 ///
-/// ```rust,ignore
+/// ```
 /// use errare::From;
 ///
 /// #[derive(From)]
@@ -791,20 +814,9 @@ pub use errare_derive::Error;
 pub use errare_derive::From;
 /// Marks a `main` function as the errare entry point.
 ///
-/// With the `tokio` feature, applies `#[tokio::main]` and wraps the body in
-/// [`Errare::run`] with [`Config::default()`], establishing the Tokio
-/// task-local context. Without the `tokio` feature, the function is kept as a
-/// plain synchronous `main` and [`Errare::init`] is called at the start of the
-/// body with the default config.
+/// Calls [`Errare::init`] with [`Config::default()`] at the start of the body.
 ///
-/// ```rust,ignore,ignore
-/// // With the `tokio` feature:
-/// #[errare::main]
-/// async fn main() {
-///     // tokio runtime and errare context are both available here
-/// }
-///
-/// // Without the `tokio` feature:
+/// ```rust,ignore
 /// #[errare::main]
 /// fn main() {
 ///     // errare::Errare::init(Config::default()) is called automatically
@@ -828,7 +840,7 @@ pub use errare_derive::main;
 /// The `into VIE` and `#[subset_into]` forms described under [`derive(Error)`]
 /// are also supported.
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::subsets;
 ///
 /// #[subsets(Full)]
@@ -838,6 +850,7 @@ pub use errare_derive::main;
 ///     B(u32),
 /// }
 ///
+/// #[derive(Debug)]
 /// enum Full {
 ///     A(String),
 ///     B(u32),
@@ -850,13 +863,14 @@ pub use errare_derive::main;
 /// assert!(matches!(f, Full::A(_)));
 /// ```
 ///
-/// ```rust,ignore
+/// ```rust
 /// use errare::subsets;
 ///
 /// #[subsets(Outer into Wrapped(.msg, .code))]
 /// #[derive(Debug)]
 /// struct Inner { pub msg: String, pub code: u32 }
 ///
+/// #[derive(Debug)]
 /// enum Outer { Wrapped(String, u32) }
 ///
 /// let inner = Inner { msg: "hi".to_string(), code: 42 };
@@ -868,31 +882,21 @@ pub use errare_derive::subsets;
 ///
 /// Injects errare initialization into the test body so that
 /// [`Errare::get_global`] and context-lookup syntax (`*.key`) work without any
-/// manual setup. Behaves differently depending on the `tokio` feature flag and
-/// whether the annotated function is `async`:
+/// manual setup: calls [`Errare::init`] with [`Config::default()`] at the top of the body, and
+/// prepends `#[test]`.
 ///
-/// - **Sync** (with or without the `tokio` feature): prepends `#[test]` and
-///   inserts `Errare::init` + `Errare::set_global` at the top of the body,
-///   using [`Context::ThreadLocal`] so each test thread has independent context.
-///
-/// - **`tokio` feature + `async fn`**: prepends `#[tokio::test]` and wraps the
-///   body in [`Errare::run`] with [`Config::default()`], establishing a fresh
-///   task-local context scope for every test.
-///
-/// Because `set_global` uses a [`std::sync::OnceLock`], it can only be set once
-/// per process. The first test to run sets the global; subsequent tests' calls
-/// are silently ignored. All tests in the binary see the same global `Errare`
+/// There is one `Errare` per process. The first test to run creates it; later
+/// tests' calls are ignored. All tests in the binary see the same global `Errare`
 /// instance, but each test gets independent context storage.
 ///
-/// ```rust,ignore,ignore
+/// ```rust,ignore
 /// #[errare::test]
 /// fn my_test() {
 ///     let e = errare::Errare::get_global().unwrap();
 ///     let result = e
 ///         .with_context([("key", Box::new("value".to_string()) as errare::ContextValue)], || {
 ///             errare::Errare::get_global().unwrap().get_context::<String>("key").unwrap()
-///         })
-///         .unwrap();
+///         });
 ///     assert_eq!(result, "value");
 /// }
 /// ```
