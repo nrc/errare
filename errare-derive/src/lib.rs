@@ -1,5 +1,4 @@
 //! Procedural macros for errare; use them through the `errare` crate.
-#![warn(missing_docs)]
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -10,7 +9,6 @@ mod display;
 mod error;
 mod main_;
 
-/// See [`errare::Error`].
 #[proc_macro_derive(
     Error,
     attributes(display, noctor, ctor, from, subsets, subset_into, trace)
@@ -22,7 +20,6 @@ pub fn derive_error(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// See [`errare::Display`].
 #[proc_macro_derive(Display, attributes(display))]
 pub fn derive_display(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -31,7 +28,6 @@ pub fn derive_display(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// See [`errare::From`].
 #[proc_macro_derive(From, attributes(from, trace))]
 pub fn derive_from(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -40,7 +36,6 @@ pub fn derive_from(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// See [`errare::subsets`].
 #[proc_macro_attribute]
 pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
     let entries = parse_macro_input!(args with syn::punctuated::Punctuated::<error::SubsetsEntry, syn::Token![,]>::parse_terminated);
@@ -63,7 +58,6 @@ pub fn subsets(args: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// See [`errare::main`].
 #[proc_macro_attribute]
 pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
     check_no_args(args, "main")
@@ -72,7 +66,6 @@ pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// See [`errare::test`].
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
     check_no_args(args, "test")

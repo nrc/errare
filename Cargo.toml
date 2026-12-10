@@ -28,7 +28,7 @@ description = "Library crate for defining and using errors"
 tracing = ["dep:tracing", "errare-derive/tracing"]
 
 [dependencies]
-errare-derive = { path = "errare-derive" }
+errare-derive = { path = "errare-derive", version = "=0.0.1-prerelease" }
 tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]

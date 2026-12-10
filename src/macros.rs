@@ -74,9 +74,9 @@
 pub use errare_derive::Display;
 /// Derives [`core::error::Error`] and [`core::fmt::Display`] for a struct or enum.
 ///
-/// The `Display` impl follows the same rules as [`derive(Display)`]: the
+/// The `Display` impl follows the same rules as [`derive(Display)`](derive@Display): the
 /// `#[display("...")]` attribute controls formatting, and without it the type
-/// or variant name is used. See [`derive(Display)`] for full details.
+/// or variant name is used. See [`derive(Display)`](derive@Display) for full details.
 ///
 /// # Constructor functions
 ///
@@ -245,7 +245,7 @@ pub use errare_derive::Display;
 ///
 /// In any position that accepts an expression or a read field reference
 /// (`.field`), `*.key` may also be written. It looks up `key` with
-/// [`Errare::get_context`] on the global `Errare`. If there is no global, or no
+/// [`Errare::get_context`](crate::Errare::get_context) on the global `Errare`. If there is no global, or no
 /// value of the right type for `key`, it gives `Default::default()` instead, so
 /// the type must implement [`Default`]; lookups happen while handling errors, so
 /// they never panic.
@@ -774,12 +774,12 @@ pub use errare_derive::Error;
 /// Derives [`core::convert::From`] impls for a struct or enum.
 ///
 /// This is the standalone form of the `#[from]` helper attribute that is also
-/// available on [`derive(Error)`]. Use it when you need `From` impls but do not
+/// available on [`derive(Error)`](derive@Error). Use it when you need `From` impls but do not
 /// want the full `derive(Error)` derivation.
 ///
 /// All forms of `#[from]` are supported — bare, defaults, explicit source type,
 /// field references, and the function-call form. The rules are identical to those
-/// documented under the `#[from]` attribute section of [`derive(Error)`]. Unlike
+/// documented under the `#[from]` attribute section of [`derive(Error)`](derive@Error). Unlike
 /// `derive(Error)`, conversions are not recorded in errare's debug metadata.
 ///
 /// ```
@@ -814,7 +814,7 @@ pub use errare_derive::Error;
 pub use errare_derive::From;
 /// Marks a `main` function as the errare entry point.
 ///
-/// Calls [`Errare::init`] with [`Config::default()`] at the start of the body.
+/// Calls [`Errare::init`](crate::Errare::init) with [`Config::default()`](crate::Config::default) at the start of the body.
 ///
 /// ```rust,ignore
 /// #[errare::main]
@@ -826,18 +826,18 @@ pub use errare_derive::main;
 /// Generates [`From<Self>`] impls for a list of target types.
 ///
 /// This is the standalone form of the `#[subsets(...)]` helper attribute that is
-/// also available on [`derive(Error)`]. Use it when you need `From<Self> for
-/// Target` impls but do not want the full [`derive(Error)`] derivation.
+/// also available on [`derive(Error)`](derive@Error). Use it when you need `From<Self> for
+/// Target` impls but do not want the full [`derive(Error)`](derive@Error) derivation.
 ///
 /// The attribute takes a comma-separated list of target types. The rules for
-/// what gets generated are identical to those documented on [`derive(Error)`]:
+/// what gets generated are identical to those documented on [`derive(Error)`](derive@Error):
 ///
 /// - **Enums**: each variant is matched by name and its fields forwarded to the
 ///   identically-named variant in the target.
 /// - **Structs**: all fields are forwarded positionally to a tuple variant in
 ///   the target whose name matches the struct.
 ///
-/// The `into VIE` and `#[subset_into]` forms described under [`derive(Error)`]
+/// The `into VIE` and `#[subset_into]` forms described under [`derive(Error)`](derive@Error)
 /// are also supported.
 ///
 /// ```rust
@@ -881,8 +881,8 @@ pub use errare_derive::subsets;
 /// Marks a test function as an errare test.
 ///
 /// Injects errare initialization into the test body so that
-/// [`Errare::get_global`] and context-lookup syntax (`*.key`) work without any
-/// manual setup: calls [`Errare::init`] with [`Config::default()`] at the top of the body, and
+/// [`Errare::get_global`](crate::Errare::get_global) and context-lookup syntax (`*.key`) work without any
+/// manual setup: calls [`Errare::init`](crate::Errare::init) with [`Config::default()`](crate::Config::default) at the top of the body, and
 /// prepends `#[test]`.
 ///
 /// There is one `Errare` per process. The first test to run creates it; later
